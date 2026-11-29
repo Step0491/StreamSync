@@ -50,6 +50,10 @@ let activeTab = "room"; // "room" | "browser"
 let drawerOpen = false;
 let guideOpen = false;
 let updateBarVisible = false;
+let updateCheckInFlight = false;
+let updatePromptShowing = false;
+let lastUpdateCheckMs = 0;
+let lastSuccessfulUpdateCheckMs = 0;
 let isHtmlFullscreen = false;
 let wasFullScreenBeforeHtml = false;
 let currentBrowserUrl = DEFAULT_BROWSER_URL;
@@ -559,7 +563,7 @@ async function createMainWindow() {
   sendShellState();
 
   setTimeout(() => {
-    checkMandatoryUpdateOnLaunch().catch(() => {});
+    checkMandatoryUpdateOnLaunch(true).catch(() => {});
   }, 1500);
 }
 
@@ -575,6 +579,7 @@ ipcMain.handle("shell:switch-tab", (_e, tab) => {
   activeTab = tab === "browser" ? "browser" : "room";
   layoutViews();
   sendShellState();
+  checkMandatoryUpdateOnLaunch(false).catch(() => {});
 });
 
 ipcMain.handle("shell:go-home", () => {
@@ -594,6 +599,7 @@ ipcMain.handle("shell:go-home", () => {
   }
   layoutViews();
   sendShellState();
+  checkMandatoryUpdateOnLaunch(false).catch(() => {});
 });
 
 ipcMain.handle("shell:toggle-drawer", (_e, open) => {
@@ -601,6 +607,7 @@ ipcMain.handle("shell:toggle-drawer", (_e, open) => {
   if (drawerOpen) guideOpen = false;
   layoutViews();
   sendShellState();
+  checkMandatoryUpdateOnLaunch(false).catch(() => {});
   return drawerOpen;
 });
 
@@ -609,6 +616,7 @@ ipcMain.handle("shell:toggle-guide", (_e, open) => {
   if (guideOpen) drawerOpen = false;
   layoutViews();
   sendShellState();
+  checkMandatoryUpdateOnLaunch(false).catch(() => {});
   return guideOpen;
 });
 
@@ -1091,7 +1099,13 @@ function sendUpdateProgress(payload) {
   }
 }
 
-async function checkMandatoryUpdateOnLaunch() {
+async function checkMandatoryUpdateOnLaunch(force = false) {
+  const now = Date.now();
+  if (updateCheckInFlight || updatePromptShowing) return;
+  if (!force && lastSuccessfulUpdateCheckMs > 0 && now - lastUpdateCheckMs < 120000) return;
+
+  updateCheckInFlight = true;
+  lastUpdateCheckMs = now;
   const local = readBuildInfo();
   try {
     const resp = await net.fetch("https://api.github.com/repos/Step0491/StreamSync/releases?per_page=15", {
@@ -1118,17 +1132,20 @@ async function checkMandatoryUpdateOnLaunch() {
       }
     }
 
+    lastSuccessfulUpdateCheckMs = Date.now();
+
     if (bestBuild <= local.build || !exeUrl || !mainWindow || mainWindow.isDestroyed()) {
       return;
     }
 
+    updatePromptShowing = true;
     await dialog.showMessageBox(mainWindow, {
       type: "warning",
       buttons: ["Aggiorna Ora"],
       defaultId: 0,
       noLink: true,
-      title: "Aggiornamento Obbligatorio",
-      message: `È disponibile una nuova versione obbligatoria (build ${bestBuild}).`,
+      title: "Versione Obsoleta",
+      message: `È disponibile un aggiornamento obbligatorio (build ${bestBuild}).`,
       detail: `Versione installata: v${local.version} (build ${local.build})\nNuova versione: v0.2.${bestBuild} (build ${bestBuild})\n\nPremi Aggiorna Ora per scaricare e avviare l'ultima versione.`,
     });
 
@@ -1192,7 +1209,7 @@ async function checkMandatoryUpdateOnLaunch() {
     }
   } catch (err) {
     sendUpdateProgress({ done: true });
-    if (mainWindow && !mainWindow.isDestroyed()) {
+    if (updatePromptShowing && mainWindow && !mainWindow.isDestroyed()) {
       await dialog.showMessageBox(mainWindow, {
         type: "error",
         title: "Aggiornamento Fallito",
@@ -1200,11 +1217,14 @@ async function checkMandatoryUpdateOnLaunch() {
         detail: `${err && err.message ? err.message : err}`,
       });
     }
+  } finally {
+    updateCheckInFlight = false;
+    updatePromptShowing = false;
   }
 }
 
 ipcMain.handle("app:check-update", async () => {
-  await checkMandatoryUpdateOnLaunch();
+  await checkMandatoryUpdateOnLaunch(true);
 });
 
 if (process.platform === "win32") {

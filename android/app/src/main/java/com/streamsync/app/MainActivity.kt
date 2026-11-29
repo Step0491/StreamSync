@@ -81,6 +81,14 @@ class MainActivity : AppCompatActivity() {
     private var latestStreams: List<DetectedStream> = emptyList()
     @Volatile
     private var hasUnviewedStreams = false
+    @Volatile
+    private var updateCheckInFlight = false
+    @Volatile
+    private var updatePromptShowing = false
+    @Volatile
+    private var lastUpdateCheckMs = 0L
+    @Volatile
+    private var lastSuccessfulUpdateCheckMs = 0L
     private var showingRoom = true
     private var currentBrowserUrl = "https://www.google.com"
     private var lastBrowserDomain = ""
@@ -197,11 +205,26 @@ class MainActivity : AppCompatActivity() {
         roomWebView.loadUrl(savedServer)
         geckoBrowser.loadUrl(currentBrowserUrl)
 
-        btnTabRoom.setOnClickListener { switchTab(showRoom = true) }
-        btnTabBrowser.setOnClickListener { switchTab(showRoom = false) }
-        btnStreams.setOnClickListener { openStreamSelector() }
-        btnGuide.setOnClickListener { showQuickGuideDialog() }
-        btnHome.setOnClickListener { goHomeToRenderServer() }
+        btnTabRoom.setOnClickListener {
+            switchTab(showRoom = true)
+            checkMandatoryUpdateOnLaunch(force = false)
+        }
+        btnTabBrowser.setOnClickListener {
+            switchTab(showRoom = false)
+            checkMandatoryUpdateOnLaunch(force = false)
+        }
+        btnStreams.setOnClickListener {
+            openStreamSelector()
+            checkMandatoryUpdateOnLaunch(force = false)
+        }
+        btnGuide.setOnClickListener {
+            showQuickGuideDialog()
+            checkMandatoryUpdateOnLaunch(force = false)
+        }
+        btnHome.setOnClickListener {
+            goHomeToRenderServer()
+            checkMandatoryUpdateOnLaunch(force = false)
+        }
 
         btnShield.setOnClickListener {
             val enabledNow = adBlockEngine.toggleShieldForUrl(currentBrowserUrl)
@@ -249,7 +272,7 @@ class MainActivity : AppCompatActivity() {
 
         updateTabStyles()
         updateShieldButton()
-        checkMandatoryUpdateOnLaunch()
+        checkMandatoryUpdateOnLaunch(force = true)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -296,7 +319,7 @@ class MainActivity : AppCompatActivity() {
         )
         updateTabStyles()
         updateShieldButton()
-        checkMandatoryUpdateOnLaunch()
+        checkMandatoryUpdateOnLaunch(force = true)
     }
 
     private fun updateTabStyles() {
@@ -747,7 +770,13 @@ class MainActivity : AppCompatActivity() {
         guestExtractHandler.postDelayed(poller, 1000L)
     }
 
-    private fun checkMandatoryUpdateOnLaunch() {
+    private fun checkMandatoryUpdateOnLaunch(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (updateCheckInFlight || updatePromptShowing) return
+        if (!force && lastSuccessfulUpdateCheckMs > 0L && (now - lastUpdateCheckMs) < 120_000L) return
+
+        updateCheckInFlight = true
+        lastUpdateCheckMs = now
         val currentBuild = BuildConfig.VERSION_CODE
         val currentVersion = BuildConfig.VERSION_NAME
 
@@ -788,14 +817,20 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                lastSuccessfulUpdateCheckMs = System.currentTimeMillis()
+
                 if (bestBuild > currentBuild && apkUrl != null && !isFinishing) {
                     val targetUrl = apkUrl
                     val targetBuild = bestBuild
+                    updatePromptShowing = true
                     runOnUiThread {
-                        if (isFinishing) return@runOnUiThread
+                        if (isFinishing) {
+                            updatePromptShowing = false
+                            return@runOnUiThread
+                        }
                         AlertDialog.Builder(this)
-                            .setTitle("Aggiornamento Obbligatorio")
-                            .setMessage("È disponibile una nuova versione obbligatoria (build $targetBuild).\nVersione attuale: v$currentVersion (build $currentBuild).\n\nAggiorna subito per continuare.")
+                            .setTitle("Versione Obsoleta")
+                            .setMessage("È disponibile un aggiornamento obbligatorio (build $targetBuild).\nVersione attuale: v$currentVersion (build $currentBuild).\n\nAggiorna subito per continuare.")
                             .setCancelable(false)
                             .setPositiveButton("Aggiorna Ora") { _, _ ->
                                 downloadAndInstallApk(targetUrl, targetBuild)
@@ -804,7 +839,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             } catch (_: Exception) {
-                // Fail-open when offline or GitHub API unreachable
+                // Fail-open when offline; retries on next Room/Browser/Stream/Guide tap
+            } finally {
+                updateCheckInFlight = false
             }
         }
     }
