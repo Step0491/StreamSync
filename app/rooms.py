@@ -10,13 +10,13 @@ from typing import Any
 
 from fastapi import WebSocket
 
-ROOM_ALPHABET = string.ascii_uppercase + string.digits
+ROOM_ALPHABET = string.digits
 MAX_CHAT_HISTORY = 50
 MAX_CHAT_LEN = 500
 BUFFER_BARRIER_TIMEOUT_SEC = 15.0
 
 
-def _generate_room_code(length: int = 6) -> str:
+def _generate_room_code(length: int = 4) -> str:
     return "".join(secrets.choice(ROOM_ALPHABET) for _ in range(length))
 
 

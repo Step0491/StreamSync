@@ -23,7 +23,7 @@
     </div>
     <div class="room-bar">
       <input id="nickname-input" type="text" placeholder="Your name" maxlength="24" class="input-sm" />
-      <input id="room-code-input" type="text" placeholder="Room code" maxlength="8" class="input-sm code-input" />
+      <input id="room-code-input" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="1234" maxlength="4" class="input-sm code-input" />
       <button id="join-room-btn" type="button" class="btn-sm btn-secondary">Join</button>
       <button id="create-room-btn" type="button" class="btn-sm">Create Room</button>
       <button id="invite-room-btn" type="button" class="btn-sm btn-secondary hidden">Copy Invite</button>

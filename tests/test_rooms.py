@@ -11,7 +11,8 @@ def test_create_room_and_summary():
     res = client.post("/api/rooms")
     assert res.status_code == 200
     room_id = res.json()["room_id"]
-    assert len(room_id) == 6
+    assert len(room_id) == 4
+    assert room_id.isdigit()
 
     summary = client.get(f"/api/rooms/{room_id}")
     assert summary.status_code == 200
