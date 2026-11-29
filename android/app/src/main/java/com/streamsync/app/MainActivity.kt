@@ -63,9 +63,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnTabRoom: LinearLayout
     private lateinit var btnTabBrowser: LinearLayout
     private lateinit var btnStreams: LinearLayout
-    private lateinit var btnUpdate: LinearLayout
     private lateinit var tvStreamLabel: TextView
-    private lateinit var tvUpdateLabel: TextView
     private lateinit var btnGuide: Button
     private lateinit var btnHome: Button
     private lateinit var guestAssistBanner: LinearLayout
@@ -111,9 +109,7 @@ class MainActivity : AppCompatActivity() {
         btnTabRoom = findViewById(R.id.btnTabRoom)
         btnTabBrowser = findViewById(R.id.btnTabBrowser)
         btnStreams = findViewById(R.id.btnStreams)
-        btnUpdate = findViewById(R.id.btnUpdate)
         tvStreamLabel = findViewById(R.id.tvStreamLabel)
-        tvUpdateLabel = findViewById(R.id.tvUpdateLabel)
         btnGuide = findViewById(R.id.btnGuide)
         btnHome = findViewById(R.id.btnHome)
         guestAssistBanner = findViewById(R.id.guestAssistBanner)
@@ -204,7 +200,6 @@ class MainActivity : AppCompatActivity() {
         btnTabRoom.setOnClickListener { switchTab(showRoom = true) }
         btnTabBrowser.setOnClickListener { switchTab(showRoom = false) }
         btnStreams.setOnClickListener { openStreamSelector() }
-        btnUpdate.setOnClickListener { checkForUpdates() }
         btnGuide.setOnClickListener { showQuickGuideDialog() }
         btnHome.setOnClickListener { goHomeToRenderServer() }
 
@@ -254,6 +249,7 @@ class MainActivity : AppCompatActivity() {
 
         updateTabStyles()
         updateShieldButton()
+        checkMandatoryUpdateOnLaunch()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -300,6 +296,7 @@ class MainActivity : AppCompatActivity() {
         )
         updateTabStyles()
         updateShieldButton()
+        checkMandatoryUpdateOnLaunch()
     }
 
     private fun updateTabStyles() {
@@ -750,9 +747,7 @@ class MainActivity : AppCompatActivity() {
         guestExtractHandler.postDelayed(poller, 1000L)
     }
 
-    private fun checkForUpdates() {
-        btnUpdate.isEnabled = false
-        tvUpdateLabel.text = "Check..."
+    private fun checkMandatoryUpdateOnLaunch() {
         val currentBuild = BuildConfig.VERSION_CODE
         val currentVersion = BuildConfig.VERSION_NAME
 
@@ -761,17 +756,13 @@ class MainActivity : AppCompatActivity() {
                 val conn = (URL("https://api.github.com/repos/Step0491/StreamSync/releases?per_page=15")
                     .openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 10_000
-                    readTimeout = 10_000
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("User-Agent", "StreamSync-Android/$currentVersion")
                 }
 
-                val code = conn.responseCode
-                if (code != 200) {
-                    throw IllegalStateException("GitHub API returned HTTP $code")
-                }
-
+                if (conn.responseCode != 200) return@execute
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val releases = JSONArray(body)
                 var bestBuild = -1
@@ -797,55 +788,42 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                if (bestBuild < 0) {
-                    throw IllegalStateException("No android-build release with APK found")
-                }
-                val remoteBuild = bestBuild
-
-                runOnUiThread {
-                    btnUpdate.isEnabled = true
-                    tvUpdateLabel.text = "Update"
-                    if (remoteBuild <= currentBuild) {
+                if (bestBuild > currentBuild && apkUrl != null && !isFinishing) {
+                    val targetUrl = apkUrl
+                    val targetBuild = bestBuild
+                    runOnUiThread {
+                        if (isFinishing) return@runOnUiThread
                         AlertDialog.Builder(this)
-                            .setTitle("App Up to Date")
-                            .setMessage("Installed: v$currentVersion (build $currentBuild)\nLatest release: build $remoteBuild")
-                            .setPositiveButton("OK", null)
-                            .show()
-                    } else if (apkUrl != null) {
-                        AlertDialog.Builder(this)
-                            .setTitle("Update Available")
-                            .setMessage("Installed: v$currentVersion (build $currentBuild)\nNew version: v0.3.$remoteBuild (build $remoteBuild)")
-                            .setPositiveButton("Download & Install") { _, _ ->
-                                downloadAndInstallApk(apkUrl, remoteBuild)
+                            .setTitle("Aggiornamento Obbligatorio")
+                            .setMessage("È disponibile una nuova versione obbligatoria (build $targetBuild).\nVersione attuale: v$currentVersion (build $currentBuild).\n\nAggiorna subito per continuare.")
+                            .setCancelable(false)
+                            .setPositiveButton("Aggiorna Ora") { _, _ ->
+                                downloadAndInstallApk(targetUrl, targetBuild)
                             }
-                            .setNegativeButton("Later", null)
                             .show()
-                    } else {
-                        Toast.makeText(this, "New build $remoteBuild found, but no APK asset attached.", Toast.LENGTH_LONG).show()
                     }
                 }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    btnUpdate.isEnabled = true
-                    tvUpdateLabel.text = "Update"
-                    Toast.makeText(
-                        this,
-                        "Update check failed (v$currentVersion build $currentBuild): ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
+            } catch (_: Exception) {
+                // Fail-open when offline or GitHub API unreachable
             }
         }
     }
 
     private fun downloadAndInstallApk(apkUrl: String, remoteBuild: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(this, "Enable 'Install unknown apps' for StreamSync, then tap Update again.", Toast.LENGTH_LONG).show()
-            startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                    data = Uri.parse("package:$packageName")
+            AlertDialog.Builder(this)
+                .setTitle("Permesso Installazione Richiesto")
+                .setMessage("Abilita 'Installa app sconosciute' per StreamSync, poi premi Riprova.")
+                .setCancelable(false)
+                .setPositiveButton("Apri Impostazioni") { _, _ ->
+                    startActivity(
+                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                    )
+                    downloadAndInstallApkRetryPrompt(apkUrl, remoteBuild)
                 }
-            )
+                .show()
             return
         }
 
@@ -865,13 +843,10 @@ class MainActivity : AppCompatActivity() {
             addView(progressBar)
         }
         val progressDialog = AlertDialog.Builder(this)
-            .setTitle("Downloading build $remoteBuild")
+            .setTitle("Aggiornamento build $remoteBuild")
             .setView(dialogLayout)
             .setCancelable(false)
             .show()
-
-        btnUpdate.isEnabled = false
-        tvUpdateLabel.text = "0%"
 
         networkExecutor.execute {
             try {
@@ -910,7 +885,6 @@ class MainActivity : AppCompatActivity() {
                                         progressBar.isIndeterminate = false
                                         progressBar.progress = pct
                                         progressText.text = String.format("%d%% (%.1f / %.1f MB)", pct, mbDone, mbTotal)
-                                        tvUpdateLabel.text = "$pct%"
                                     } else {
                                         progressBar.isIndeterminate = true
                                         progressText.text = String.format("Downloading... %.1f MB", mbDone)
@@ -923,19 +897,33 @@ class MainActivity : AppCompatActivity() {
 
                 runOnUiThread {
                     progressDialog.dismiss()
-                    btnUpdate.isEnabled = true
-                    tvUpdateLabel.text = "Update"
                     installApkFile(apkFile)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     progressDialog.dismiss()
-                    btnUpdate.isEnabled = true
-                    tvUpdateLabel.text = "Update"
-                    Toast.makeText(this, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    AlertDialog.Builder(this)
+                        .setTitle("Aggiornamento Fallito")
+                        .setMessage("Errore durante il download: ${e.message}")
+                        .setCancelable(false)
+                        .setPositiveButton("Riprova") { _, _ ->
+                            downloadAndInstallApk(apkUrl, remoteBuild)
+                        }
+                        .show()
                 }
             }
         }
+    }
+
+    private fun downloadAndInstallApkRetryPrompt(apkUrl: String, remoteBuild: Int) {
+        AlertDialog.Builder(this)
+            .setTitle("Aggiornamento Obbligatorio")
+            .setMessage("Dopo aver abilitato l'installazione, premi Riprova per scaricare build $remoteBuild.")
+            .setCancelable(false)
+            .setPositiveButton("Riprova") { _, _ ->
+                downloadAndInstallApk(apkUrl, remoteBuild)
+            }
+            .show()
     }
 
     private fun installApkFile(apkFile: File) {

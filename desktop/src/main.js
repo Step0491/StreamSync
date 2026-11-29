@@ -3,7 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
-const { app, BrowserWindow, WebContentsView, ipcMain, session, clipboard, dialog, net, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, ipcMain, session, clipboard, dialog, net, shell, desktopCapturer } = require("electron");
 const { DesktopAdBlockManager, registrableDomain, extractHost } = require("./adblockManager");
 const { DesktopStreamSniffer } = require("./streamSniffer");
 
@@ -316,6 +316,18 @@ async function createMainWindow() {
   const browserSession = session.fromPartition("persist:streamsync-browser");
 
   roomSession.clearCache().catch(() => {});
+  roomSession.setDisplayMediaRequestHandler((_request, callback) => {
+    desktopCapturer.getSources({ types: ["window", "screen"] })
+      .then((sources) => {
+        const own = sources.find((s) => s.name && s.name.includes("StreamSync")) || sources[0];
+        if (own) {
+          callback({ video: own, audio: "loopback" });
+        } else {
+          callback({});
+        }
+      })
+      .catch(() => callback({}));
+  });
   configureRoomHeaderAndCorsProxy(roomSession);
   installWebRequestMultiplexer(browserSession);
 
@@ -545,6 +557,10 @@ async function createMainWindow() {
   roomView.webContents.loadURL(currentRoomUrl);
   browserView.webContents.loadURL(currentBrowserUrl);
   sendShellState();
+
+  setTimeout(() => {
+    checkMandatoryUpdateOnLaunch().catch(() => {});
+  }, 1500);
 }
 
 // ---------- IPC Handlers ----------
@@ -1075,7 +1091,7 @@ function sendUpdateProgress(payload) {
   }
 }
 
-ipcMain.handle("app:check-update", async () => {
+async function checkMandatoryUpdateOnLaunch() {
   const local = readBuildInfo();
   try {
     const resp = await net.fetch("https://api.github.com/repos/Step0491/StreamSync/releases?per_page=15", {
@@ -1084,9 +1100,7 @@ ipcMain.handle("app:check-update", async () => {
         "User-Agent": `StreamSync-Desktop/${local.version}`,
       },
     });
-    if (!resp.ok) {
-      throw new Error(`GitHub API HTTP ${resp.status}`);
-    }
+    if (!resp.ok) return;
     const releases = await resp.json();
     let bestBuild = -1;
     let exeUrl = null;
@@ -1104,32 +1118,21 @@ ipcMain.handle("app:check-update", async () => {
       }
     }
 
-    if (bestBuild < 0) {
-      throw new Error("No windows-build release with EXE found.");
-    }
-
-    if (bestBuild <= local.build) {
-      await dialog.showMessageBox(mainWindow, {
-        type: "info",
-        title: "App Up to Date",
-        message: "StreamSync Desktop is up to date.",
-        detail: `Installed: v${local.version} (build ${local.build})\nLatest release: build ${bestBuild}`,
-      });
+    if (bestBuild <= local.build || !exeUrl || !mainWindow || mainWindow.isDestroyed()) {
       return;
     }
 
-    const choice = await dialog.showMessageBox(mainWindow, {
-      type: "question",
-      buttons: ["Download & Update", "Later"],
+    await dialog.showMessageBox(mainWindow, {
+      type: "warning",
+      buttons: ["Aggiorna Ora"],
       defaultId: 0,
-      cancelId: 1,
-      title: "Update Available",
-      message: `New Windows build ${bestBuild} available!`,
-      detail: `Installed: v${local.version} (build ${local.build})\nNew version: v0.2.${bestBuild} (build ${bestBuild})`,
+      noLink: true,
+      title: "Aggiornamento Obbligatorio",
+      message: `È disponibile una nuova versione obbligatoria (build ${bestBuild}).`,
+      detail: `Versione installata: v${local.version} (build ${local.build})\nNuova versione: v0.2.${bestBuild} (build ${bestBuild})\n\nPremi Aggiorna Ora per scaricare e avviare l'ultima versione.`,
     });
-    if (choice.response !== 0 || !exeUrl) return;
 
-    sendUpdateProgress({ pct: 0, text: `Downloading build ${bestBuild}... 0%` });
+    sendUpdateProgress({ pct: 0, text: `Download obbligatorio build ${bestBuild}... 0%` });
     const dlResp = await net.fetch(exeUrl);
     if (!dlResp.ok || !dlResp.body) {
       throw new Error(`Download HTTP ${dlResp.status}`);
@@ -1157,11 +1160,11 @@ ipcMain.handle("app:check-update", async () => {
           lastPct = pct;
           const mbDone = (downloaded / (1024 * 1024)).toFixed(1);
           const mbTotal = (totalBytes / (1024 * 1024)).toFixed(1);
-          sendUpdateProgress({ pct, text: `Downloading build ${bestBuild}: ${pct}% (${mbDone} / ${mbTotal} MB)` });
+          sendUpdateProgress({ pct, text: `Aggiornamento build ${bestBuild}: ${pct}% (${mbDone} / ${mbTotal} MB)` });
         }
       } else {
         const mbDone = (downloaded / (1024 * 1024)).toFixed(1);
-        sendUpdateProgress({ pct: -1, text: `Downloading build ${bestBuild}... ${mbDone} MB` });
+        sendUpdateProgress({ pct: -1, text: `Aggiornamento build ${bestBuild}... ${mbDone} MB` });
       }
     }
     await new Promise((resolve, reject) => {
@@ -1184,24 +1187,24 @@ ipcMain.handle("app:check-update", async () => {
       spawn("cmd.exe", ["/c", batPath], { detached: true, stdio: "ignore", windowsHide: true }).unref();
       app.quit();
     } else {
-      await dialog.showMessageBox(mainWindow, {
-        type: "info",
-        title: "Update Downloaded",
-        message: `Downloaded build ${bestBuild}.`,
-        detail: `Saved to:\n${targetPath}\n\nLaunching the new version now.`,
-      });
       await shell.openPath(targetPath);
       app.quit();
     }
   } catch (err) {
     sendUpdateProgress({ done: true });
-    await dialog.showMessageBox(mainWindow, {
-      type: "error",
-      title: "Update Failed",
-      message: "Could not check or download update.",
-      detail: `${err && err.message ? err.message : err}\n\nInstalled: v${local.version} (build ${local.build})`,
-    });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await dialog.showMessageBox(mainWindow, {
+        type: "error",
+        title: "Aggiornamento Fallito",
+        message: "Impossibile completare l'aggiornamento obbligatorio.",
+        detail: `${err && err.message ? err.message : err}`,
+      });
+    }
   }
+}
+
+ipcMain.handle("app:check-update", async () => {
+  await checkMandatoryUpdateOnLaunch();
 });
 
 if (process.platform === "win32") {

@@ -25,6 +25,7 @@ class RoomMember:
     client_id: str
     nickname: str
     websocket: WebSocket
+    client_type: str = "web_browser"  # "native_android" | "native_desktop" | "web_browser"
 
 
 @dataclass
@@ -83,6 +84,7 @@ class RoomState:
                 "nickname": m.nickname,
                 "is_host": m.client_id == self.host_id,
                 "role": self.role_for(m.client_id),
+                "client_type": m.client_type,
                 "is_buffering": m.client_id in self.buffering_members,
             }
             for m in self.members.values()
@@ -282,7 +284,13 @@ class RoomManager:
                 continue
             await self._send_safe(member.websocket, payload)
 
-    async def join(self, room_id: str, websocket: WebSocket, nickname: str) -> tuple[RoomState, str]:
+    async def join(
+        self,
+        room_id: str,
+        websocket: WebSocket,
+        nickname: str,
+        client_type: str = "web_browser",
+    ) -> tuple[RoomState, str]:
         code = room_id.strip().upper()
         room = self.rooms.get(code)
         if room is None:
@@ -296,8 +304,9 @@ class RoomManager:
         if raw_nick.lower() == "guest" and is_creator:
             raw_nick = ""
         clean_name = raw_nick[:24] or ("Admin" if is_creator else f"Guest-{client_id[:4]}")
+        clean_ctype = client_type if client_type in ("native_android", "native_desktop", "web_browser") else "web_browser"
 
-        member = RoomMember(client_id=client_id, nickname=clean_name, websocket=websocket)
+        member = RoomMember(client_id=client_id, nickname=clean_name, websocket=websocket, client_type=clean_ctype)
         room.members[client_id] = member
         if is_creator:
             room.host_id = client_id
@@ -629,6 +638,40 @@ class RoomManager:
             else:
                 if room.buffering_members.pop(client_id, None) is not None:
                     await self._evaluate_buffer_barrier_release(room)
+            return
+
+        if msg_type == "webrtc_request":
+            if room.host_id and room.host_id in room.members and client_id != room.host_id:
+                host_member = room.members[room.host_id]
+                await self._send_safe(
+                    host_member.websocket,
+                    {
+                        "type": "webrtc_request",
+                        "from_id": client_id,
+                        "nickname": sender.nickname,
+                        "client_type": sender.client_type,
+                    },
+                )
+            return
+
+        if msg_type in ("webrtc_offer", "webrtc_answer", "webrtc_ice"):
+            target_id = str(data.get("target_id") or "").strip()
+            target_member = room.members.get(target_id)
+            if target_member:
+                relay: dict[str, Any] = {
+                    "type": msg_type,
+                    "from_id": client_id,
+                }
+                if "sdp" in data:
+                    relay["sdp"] = data["sdp"]
+                if "candidate" in data:
+                    relay["candidate"] = data["candidate"]
+                await self._send_safe(target_member.websocket, relay)
+            return
+
+        if msg_type == "webrtc_stop":
+            if client_id == room.host_id:
+                await self.broadcast(room, {"type": "webrtc_stop", "from_id": client_id}, exclude_id=client_id)
             return
 
         if msg_type == "chat":

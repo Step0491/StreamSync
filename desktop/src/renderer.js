@@ -11,8 +11,6 @@ const urlForm = document.getElementById("url-form");
 const urlInput = document.getElementById("url-input");
 const btnStreams = document.getElementById("btn-streams");
 const labelStreams = document.getElementById("label-streams");
-const btnUpdate = document.getElementById("btn-update");
-const labelUpdate = document.getElementById("label-update");
 const btnGuide = document.getElementById("btn-guide");
 const guideDrawer = document.getElementById("guide-drawer");
 const btnCloseGuide = document.getElementById("btn-close-guide");
@@ -45,35 +43,19 @@ btnShield.addEventListener("click", () => window.StreamSyncShell.toggleShield())
 btnStreams.addEventListener("click", () => window.StreamSyncShell.toggleDrawer());
 if (btnGuide) btnGuide.addEventListener("click", () => window.StreamSyncShell.toggleGuide());
 if (btnCloseGuide) btnCloseGuide.addEventListener("click", () => window.StreamSyncShell.toggleGuide(false));
-btnUpdate.addEventListener("click", async () => {
-  btnUpdate.disabled = true;
-  labelUpdate.textContent = "Checking...";
-  try {
-    await window.StreamSyncShell.checkUpdate();
-  } finally {
-    btnUpdate.disabled = false;
-    labelUpdate.textContent = "Update";
-  }
-});
 
 window.StreamSyncShell.onUpdateProgress((info) => {
   if (!info) return;
   if (info.done) {
-    btnUpdate.disabled = false;
-    labelUpdate.textContent = "Update";
     updateBar.classList.add("hidden");
     updateFill.style.width = "0%";
   } else if (typeof info.pct === "number" && info.pct >= 0) {
-    btnUpdate.disabled = true;
-    labelUpdate.textContent = `Update ${info.pct}%`;
     updateBar.classList.remove("hidden");
     updateFill.style.width = `${info.pct}%`;
-    updateBarText.textContent = info.text || `Downloading update... ${info.pct}%`;
+    updateBarText.textContent = info.text || `Aggiornamento... ${info.pct}%`;
   } else {
-    btnUpdate.disabled = true;
-    labelUpdate.textContent = info.text || "Updating...";
     updateBar.classList.remove("hidden");
-    updateBarText.textContent = info.text || "Downloading update...";
+    updateBarText.textContent = info.text || "Download aggiornamento...";
   }
 });
 btnCloseDrawer.addEventListener("click", () => window.StreamSyncShell.toggleDrawer(false));

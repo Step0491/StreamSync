@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+import os
 from typing import AsyncIterator
 from urllib.parse import quote, urljoin
 
@@ -87,6 +88,25 @@ def rewrite_hls_playlist(
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/ice-config")
+async def ice_config() -> dict:
+    """Return free Google STUN + optional external TURN server (0 server video bandwidth)."""
+    ice_servers: list[dict] = [
+        {"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]},
+    ]
+    turn_url = os.environ.get("TURN_URL", "").strip()
+    if turn_url:
+        entry: dict = {"urls": [u.strip() for u in turn_url.split(",") if u.strip()]}
+        turn_user = os.environ.get("TURN_USERNAME", "").strip()
+        turn_cred = os.environ.get("TURN_CREDENTIAL", "").strip()
+        if turn_user:
+            entry["username"] = turn_user
+        if turn_cred:
+            entry["credential"] = turn_cred
+        ice_servers.append(entry)
+    return {"iceServers": ice_servers}
 
 
 @app.post("/api/extract", response_model=ExtractionResult)
@@ -252,8 +272,9 @@ async def room_websocket(
     websocket: WebSocket,
     room_id: str,
     nickname: str = Query(default="Guest"),
+    client_type: str = Query(default="web_browser"),
 ) -> None:
-    room, client_id = await room_manager.join(room_id, websocket, nickname)
+    room, client_id = await room_manager.join(room_id, websocket, nickname, client_type)
     try:
         while True:
             data = await websocket.receive_json()

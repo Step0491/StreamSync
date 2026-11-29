@@ -182,3 +182,40 @@ def test_pause_for_all_buffering_barrier_and_auto_resume():
         assert r1["active"] is False
         assert r1["is_playing"] is True
         assert r2["is_playing"] is True
+
+
+def test_ice_config_and_webrtc_signaling_relay():
+    ice = client.get("/api/ice-config")
+    assert ice.status_code == 200
+    assert len(ice.json()["iceServers"]) >= 1
+
+    room_id = client.post("/api/rooms").json()["room_id"]
+    with (
+        client.websocket_connect(f"/ws/rooms/{room_id}?nickname=AndroidAdmin&client_type=native_android") as ws_admin,
+        client.websocket_connect(f"/ws/rooms/{room_id}?nickname=iPhoneGuest&client_type=web_browser") as ws_web,
+    ):
+        s_admin = ws_admin.receive_json()
+        assert s_admin["members"][0]["client_type"] == "native_android"
+        joined = ws_admin.receive_json()
+        guest_id = joined["members"][1]["client_id"]
+        assert joined["members"][1]["client_type"] == "web_browser"
+        s_web = ws_web.receive_json()
+        admin_id = s_web["host_id"]
+
+        # Web Guest requests WebRTC -> only Admin receives webrtc_request
+        ws_web.send_json({"type": "webrtc_request"})
+        req = ws_admin.receive_json()
+        assert req["type"] == "webrtc_request"
+        assert req["from_id"] == guest_id
+
+        # Admin sends webrtc_offer -> targeted to Web Guest
+        ws_admin.send_json({"type": "webrtc_offer", "target_id": guest_id, "sdp": {"type": "offer", "sdp": "v=0"}})
+        offer = ws_web.receive_json()
+        assert offer["type"] == "webrtc_offer"
+        assert offer["from_id"] == admin_id
+
+        # Web Guest sends webrtc_answer -> targeted to Admin
+        ws_web.send_json({"type": "webrtc_answer", "target_id": admin_id, "sdp": {"type": "answer", "sdp": "v=0"}})
+        ans = ws_admin.receive_json()
+        assert ans["type"] == "webrtc_answer"
+        assert ans["from_id"] == guest_id
