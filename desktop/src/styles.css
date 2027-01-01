@@ -9,6 +9,7 @@
   --accent-hover: #4f46e5;
   --ok: #6ee7b7;
   --danger: #fca5a5;
+  --drawer-top: 64px;
 }
 
 * { box-sizing: border-box; }
@@ -87,6 +88,86 @@ button:disabled {
   background: var(--accent);
   border-color: #818cf8;
   color: #fff;
+}
+
+.nav-tile.has-streams {
+  background: #4f46e5;
+  border-color: #a5b4fc;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.55);
+}
+
+.chrome-spacer {
+  flex: 1;
+}
+
+.star-btn {
+  font-size: 16px;
+  padding: 6px 10px;
+}
+
+.star-btn.saved {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.room-streams-bar {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 14px;
+  background: #1e1b4b;
+  border-bottom: 1px solid rgba(129, 140, 248, 0.45);
+}
+
+.room-streams-bar.hidden {
+  display: none;
+}
+
+.room-streams-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e0e7ff;
+}
+
+.room-streams-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.bookmark-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 10px;
+}
+
+.bookmark-info {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.bookmark-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bookmark-url {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tile-icon {
@@ -245,13 +326,13 @@ button:disabled {
   display: none !important;
 }
 
-/* Docked Right-Side Drawers (Streams / Guide - 440px) */
+/* Docked Right-Side Drawers (Streams / Bookmarks / Guide - 440px) */
 .drawer {
   position: fixed;
-  top: 64px;
+  top: var(--drawer-top, 64px);
   right: 0;
   width: 440px;
-  height: calc(100vh - 64px);
+  height: calc(100vh - var(--drawer-top, 64px));
   background: var(--surface);
   border-left: 1px solid var(--border);
   display: flex;

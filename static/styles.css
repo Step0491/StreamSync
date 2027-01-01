@@ -116,7 +116,11 @@ body {
 }
 
 @media (max-width: 900px) {
-  .layout { flex-direction: column; }
+  .layout { flex-direction: column; margin: 0.75rem auto; gap: 0.75rem; }
+  .main-col {
+    flex: none;
+    width: 100%;
+  }
   .sidebar {
     width: 100%;
     flex: none;

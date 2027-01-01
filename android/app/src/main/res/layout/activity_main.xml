@@ -7,7 +7,7 @@
     android:background="#0B0F17"
     android:orientation="vertical">
 
-    <!-- Top Mode Switcher: Rounded Square Icon Tiles -->
+    <!-- Top Mode Switcher: Browser (1st), Room (2nd, absorbs Streams), Guide (?) -->
     <LinearLayout
         android:id="@+id/topModeBar"
         android:layout_width="match_parent"
@@ -21,39 +21,9 @@
         android:paddingBottom="6dp">
 
         <LinearLayout
-            android:id="@+id/btnTabRoom"
-            android:layout_width="0dp"
-            android:layout_height="62dp"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_nav_tile"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:padding="6dp">
-
-            <ImageView
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:contentDescription="Room"
-                android:src="@drawable/ic_tab_room" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:maxLines="1"
-                android:text="Room"
-                android:textColor="#E6EDF7"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <LinearLayout
             android:id="@+id/btnTabBrowser"
             android:layout_width="0dp"
-            android:layout_height="62dp"
+            android:layout_height="58dp"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
             android:background="@drawable/bg_nav_tile"
@@ -64,15 +34,15 @@
             android:padding="6dp">
 
             <ImageView
-                android:layout_width="24dp"
-                android:layout_height="24dp"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
                 android:contentDescription="Browser"
                 android:src="@drawable/ic_tab_browser" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="3dp"
                 android:maxLines="1"
                 android:text="Browser"
                 android:textColor="#E6EDF7"
@@ -81,9 +51,9 @@
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/btnStreams"
+            android:id="@+id/btnTabRoom"
             android:layout_width="0dp"
-            android:layout_height="62dp"
+            android:layout_height="58dp"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
             android:background="@drawable/bg_nav_tile"
@@ -94,18 +64,18 @@
             android:padding="6dp">
 
             <ImageView
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:contentDescription="Stream"
-                android:src="@drawable/ic_tab_stream" />
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="Room"
+                android:src="@drawable/ic_tab_room" />
 
             <TextView
-                android:id="@+id/tvStreamLabel"
+                android:id="@+id/tvRoomLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="3dp"
                 android:maxLines="1"
-                android:text="Stream"
+                android:text="Room"
                 android:textColor="#E6EDF7"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -125,7 +95,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Address Bar + Per-Site AdBlock Shield Toggle -->
+    <!-- Browser-Only Address Bar + AdBlock Shield + Bookmarks + Home -->
     <LinearLayout
         android:id="@+id/addressBar"
         android:layout_width="match_parent"
@@ -135,60 +105,86 @@
         android:orientation="horizontal"
         android:paddingStart="8dp"
         android:paddingEnd="8dp"
-        android:paddingBottom="8dp">
+        android:paddingBottom="8dp"
+        android:visibility="gone">
 
         <Button
             android:id="@+id/btnShield"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="5dp"
             android:backgroundTint="#1B2434"
             android:minWidth="0dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:text="Shield: ON"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:text="Shield"
             android:textAllCaps="false"
             android:textColor="#6EE7B7"
-            android:textSize="11sp"
-            android:visibility="gone" />
+            android:textSize="11sp" />
 
         <EditText
             android:id="@+id/etUrl"
             android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="5dp"
             android:layout_weight="1"
             android:background="#0B0F17"
-            android:hint="https://streamsync-pj98.onrender.com/"
+            android:hint="Cerca o inserisci URL..."
             android:imeOptions="actionGo"
             android:inputType="textUri"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="9dp"
+            android:paddingEnd="9dp"
             android:singleLine="true"
             android:textColor="#E6EDF7"
             android:textColorHint="#93A4BD"
             android:textSize="13sp" />
 
         <Button
+            android:id="@+id/btnStar"
+            android:layout_width="36dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_nav_tile"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="&#9734;"
+            android:textColor="#E6EDF7"
+            android:textSize="17sp" />
+
+        <Button
+            android:id="@+id/btnBookmarks"
+            android:layout_width="36dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_nav_tile"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="&#9776;"
+            android:textColor="#A5B4FC"
+            android:textSize="14sp" />
+
+        <Button
             android:id="@+id/btnHome"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="36dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="4dp"
             android:background="@drawable/bg_nav_tile"
             android:minWidth="0dp"
             android:padding="0dp"
             android:text="&#8962;"
             android:textColor="#A5B4FC"
-            android:textSize="18sp" />
+            android:textSize="17sp" />
 
         <Button
             android:id="@+id/btnGo"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:minWidth="52dp"
+            android:layout_height="38dp"
+            android:minWidth="46dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="Go"
             android:textAllCaps="false"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
     </LinearLayout>
 
     <!-- Assisted 1-Tap Guest Sync Banner -->
@@ -303,6 +299,60 @@
                     app:resize_mode="fit"
                     app:show_buffering="always"
                     app:use_controller="true" />
+            </LinearLayout>
+
+            <!-- Dedicated Detected Streams Panel merged into Room -->
+            <LinearLayout
+                android:id="@+id/roomStreamsPanel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#1E1B4B"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="6dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvRoomStreamsTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Flussi rilevati (0)"
+                    android:textColor="#E0E7FF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnOpenRoomStreams"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#6366F1"
+                    android:minWidth="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="Scegli Stream"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnClearRoomStreams"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:backgroundTint="#312E81"
+                    android:minWidth="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:text="Pulisci"
+                    android:textAllCaps="false"
+                    android:textColor="#C7D2FE"
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <WebView

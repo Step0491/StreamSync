@@ -10,38 +10,46 @@
 <body>
   <header class="chrome-bar">
     <div class="tab-group">
-      <button id="btn-tab-room" class="nav-tile active" type="button" title="Room">
-        <img class="tile-icon" src="../assets/icons/ic_tab_room.png" alt="" />
-        <span class="tile-label">Room</span>
-      </button>
       <button id="btn-tab-browser" class="nav-tile" type="button" title="Browser">
         <img class="tile-icon" src="../assets/icons/ic_tab_browser.png" alt="" />
         <span class="tile-label">Browser</span>
       </button>
+      <button id="btn-tab-room" class="nav-tile active" type="button" title="Room">
+        <img class="tile-icon" src="../assets/icons/ic_tab_room.png" alt="" />
+        <span id="label-room" class="tile-label">Room</span>
+      </button>
     </div>
 
-    <div class="nav-group">
+    <div class="nav-group browser-only hidden">
       <button id="btn-back" class="icon-btn" type="button" title="Indietro">&#8592;</button>
       <button id="btn-forward" class="icon-btn" type="button" title="Avanti">&#8594;</button>
       <button id="btn-reload" class="icon-btn" type="button" title="Ricarica pagina">&#8635;</button>
       <button id="btn-home" class="icon-btn home-btn" type="button" title="Torna alla Home Room (streamsync-pj98.onrender.com)">&#8962;</button>
     </div>
 
-    <button id="btn-shield" class="shield-btn hidden" type="button" title="Attiva/disattiva AdBlock per questo sito">
+    <button id="btn-shield" class="shield-btn browser-only hidden" type="button" title="Attiva/disattiva AdBlock per questo sito">
       Shield: ON
     </button>
 
-    <form id="url-form" class="url-box">
-      <input id="url-input" type="text" placeholder="https://streamsync-pj98.onrender.com/" spellcheck="false" />
+    <form id="url-form" class="url-box browser-only hidden">
+      <input id="url-input" type="text" placeholder="Cerca su Google o inserisci URL..." spellcheck="false" />
       <button type="submit" class="go-btn">Go</button>
     </form>
 
-    <button id="btn-streams" class="nav-tile streams-btn" type="button" title="Flussi rilevati">
-      <img class="tile-icon" src="../assets/icons/ic_tab_stream.png" alt="" />
-      <span id="label-streams" class="tile-label">Streams (0)</span>
-    </button>
+    <button id="btn-star" class="icon-btn star-btn browser-only hidden" type="button" title="Salva/rimuovi preferito">&#9734;</button>
+    <button id="btn-bookmarks" class="btn-sm browser-only hidden" type="button" title="Preferiti salvati">&#9776; Preferiti</button>
+
+    <div class="chrome-spacer"></div>
     <button id="btn-guide" class="guide-pill-btn" type="button" title="Guida rapida all'uso">?</button>
   </header>
+
+  <div id="room-streams-bar" class="room-streams-bar hidden">
+    <span id="room-streams-text" class="room-streams-text">Flussi rilevati (0)</span>
+    <div class="room-streams-actions">
+      <button id="btn-open-room-streams" class="btn-sm btn-primary" type="button">Scegli Stream</button>
+      <button id="btn-clear-room-streams-bar" class="btn-sm btn-secondary" type="button">Pulisci</button>
+    </div>
+  </div>
 
   <div id="update-bar" class="update-bar hidden">
     <span id="update-bar-text" class="update-bar-text">Downloading update... 0%</span>
@@ -81,6 +89,20 @@
     <div id="drawer-content" class="drawer-content"></div>
   </aside>
 
+  <aside id="bookmarks-drawer" class="drawer hidden">
+    <div class="drawer-header">
+      <div>
+        <h2>Preferiti Browser</h2>
+        <span class="drawer-sub">Salva e apri subito i tuoi siti preferiti</span>
+      </div>
+      <div class="drawer-header-actions">
+        <button id="btn-add-bookmark" class="btn-sm btn-primary" type="button">+ Salva</button>
+        <button id="btn-close-bookmarks" class="btn-sm btn-secondary" type="button">Chiudi</button>
+      </div>
+    </div>
+    <div id="bookmarks-content" class="drawer-content"></div>
+  </aside>
+
   <aside id="guide-drawer" class="drawer hidden">
     <div class="drawer-header">
       <div>
@@ -101,9 +123,9 @@
       <div class="guide-card">
         <div class="guide-head"><span class="guide-step">1</span><strong>Se sei Admin (crei la stanza)</strong></div>
         <ol class="guide-list">
-          <li>Nella scheda <strong>Room</strong> premi <strong>Create Room</strong> (usa <strong>&#8962; Home</strong> per tornare qui in ogni momento).</li>
-          <li>Passa alla scheda <strong>Browser</strong>, apri il sito desiderato e avvia il video.</li>
-          <li>Apri <strong>Streams</strong> e premi <strong>Play in Room</strong> sullo stream migliore (o abbina Video + Audio).</li>
+          <li>Nella scheda <strong>Room</strong> premi <strong>Create Room</strong> (la barra indirizzi appare solo in <strong>Browser</strong>).</li>
+          <li>Passa alla scheda <strong>Browser</strong> (1ª scheda), apri il sito o un preferito (&#9734;/&#9776;) e avvia il video.</li>
+          <li>La scheda <strong>Room</strong> si illumina: cliccala e scegli lo stream nel pannello integrato (o abbina Video + Audio).</li>
         </ol>
       </div>
 

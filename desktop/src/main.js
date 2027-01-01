@@ -49,6 +49,9 @@ let streamSniffer = null;
 let activeTab = "room"; // "room" | "browser"
 let drawerOpen = false;
 let guideOpen = false;
+let bookmarksOpen = false;
+let hasUnviewedStreams = false;
+let lastKnownStreamCount = 0;
 let updateBarVisible = false;
 let updateCheckInFlight = false;
 let updatePromptShowing = false;
@@ -160,6 +163,40 @@ function configureRoomHeaderAndCorsProxy(roomSession) {
   });
 }
 
+function getBookmarks() {
+  const raw = configStore ? configStore.get("bookmarks", []) : [];
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((b) => b && typeof b.url === "string" && /^https?:\/\//i.test(b.url));
+}
+
+function saveBookmarks(list) {
+  if (configStore) {
+    configStore.set("bookmarks", list.slice(0, 100));
+  }
+}
+
+function isUrlBookmarked(url) {
+  const target = String(url || "").trim().toLowerCase();
+  if (!target) return false;
+  return getBookmarks().some((b) => b.url.trim().toLowerCase() === target);
+}
+
+function normalizeUserInputToUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (!trimmed.includes(" ") && trimmed.includes(".")) {
+    return `https://${trimmed}`;
+  }
+  return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+}
+
+function computeTopOffset() {
+  const streamCount = streamSniffer ? streamSniffer.getSortedStreams().length : 0;
+  const roomStreamsBarVisible = activeTab === "room" && streamCount > 0;
+  return TOPBAR_HEIGHT + (updateBarVisible ? 36 : 0) + (guestAssistActive ? 38 : 0) + (roomStreamsBarVisible ? 38 : 0);
+}
+
 function layoutViews() {
   if (!mainWindow || !roomView || !browserView) return;
   const [winW, winH] = mainWindow.getContentSize();
@@ -177,9 +214,9 @@ function layoutViews() {
     return;
   }
 
-  const topOffset = TOPBAR_HEIGHT + (updateBarVisible ? 36 : 0) + (guestAssistActive ? 38 : 0);
+  const topOffset = computeTopOffset();
   const contentH = Math.max(0, winH - topOffset);
-  const contentW = (drawerOpen || guideOpen) ? Math.max(320, winW - DRAWER_WIDTH) : winW;
+  const contentW = (drawerOpen || guideOpen || bookmarksOpen) ? Math.max(320, winW - DRAWER_WIDTH) : winW;
 
   const activeBounds = { x: 0, y: topOffset, width: contentW, height: contentH };
 
@@ -194,11 +231,21 @@ function layoutViews() {
 
 function sendShellState() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  const streamCount = streamSniffer ? streamSniffer.getSortedStreams().length : 0;
+  const roomStreamsBarVisible = activeTab === "room" && streamCount > 0;
+  const topOffset = computeTopOffset();
   mainWindow.webContents.send("shell:state", {
     activeTab,
     drawerOpen,
     guideOpen,
+    bookmarksOpen,
     guestAssistActive,
+    streamCount,
+    hasUnviewedStreams,
+    roomStreamsBarVisible,
+    topOffset,
+    isBookmarked: isUrlBookmarked(currentBrowserUrl),
+    bookmarks: getBookmarks(),
     url: activeTab === "room" ? currentRoomUrl : currentBrowserUrl,
     canGoBack: activeTab === "room" ? roomView.webContents.canGoBack() : browserView.webContents.canGoBack(),
     canGoForward: activeTab === "room" ? roomView.webContents.canGoForward() : browserView.webContents.canGoForward(),
@@ -343,8 +390,17 @@ async function createMainWindow() {
 
   // Initialize VDH-grade Stream Sniffer (webRequest multiplexer + CDP + subframe preload JS hooks)
   streamSniffer = new DesktopStreamSniffer((sortedStreams) => {
+    const prevCount = lastKnownStreamCount;
+    lastKnownStreamCount = sortedStreams.length;
+    if (sortedStreams.length > prevCount && sortedStreams.length > 0 && !drawerOpen) {
+      hasUnviewedStreams = true;
+    } else if (sortedStreams.length === 0) {
+      hasUnviewedStreams = false;
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("streams:updated", sortedStreams);
+      layoutViews();
+      sendShellState();
     }
   });
   streamSniffer.attachToSession(browserSession);
@@ -577,6 +633,17 @@ ipcMain.handle("shell:switch-tab", (_e, tab) => {
     }
   }
   activeTab = tab === "browser" ? "browser" : "room";
+  if (activeTab === "room") {
+    bookmarksOpen = false;
+    const count = streamSniffer ? streamSniffer.getSortedStreams().length : 0;
+    if (hasUnviewedStreams && count > 0) {
+      hasUnviewedStreams = false;
+      drawerOpen = true;
+      guideOpen = false;
+    }
+  } else {
+    drawerOpen = false;
+  }
   layoutViews();
   sendShellState();
   checkMandatoryUpdateOnLaunch(false).catch(() => {});
@@ -592,6 +659,7 @@ ipcMain.handle("shell:go-home", () => {
   activeTab = "room";
   drawerOpen = false;
   guideOpen = false;
+  bookmarksOpen = false;
   currentRoomUrl = DEFAULT_SERVER_URL;
   if (configStore) configStore.set("serverUrl", DEFAULT_SERVER_URL);
   if (roomView && !roomView.webContents.isDestroyed()) {
@@ -604,7 +672,11 @@ ipcMain.handle("shell:go-home", () => {
 
 ipcMain.handle("shell:toggle-drawer", (_e, open) => {
   drawerOpen = typeof open === "boolean" ? open : !drawerOpen;
-  if (drawerOpen) guideOpen = false;
+  if (drawerOpen) {
+    guideOpen = false;
+    bookmarksOpen = false;
+    hasUnviewedStreams = false;
+  }
   layoutViews();
   sendShellState();
   checkMandatoryUpdateOnLaunch(false).catch(() => {});
@@ -613,31 +685,85 @@ ipcMain.handle("shell:toggle-drawer", (_e, open) => {
 
 ipcMain.handle("shell:toggle-guide", (_e, open) => {
   guideOpen = typeof open === "boolean" ? open : !guideOpen;
-  if (guideOpen) drawerOpen = false;
+  if (guideOpen) {
+    drawerOpen = false;
+    bookmarksOpen = false;
+  }
   layoutViews();
   sendShellState();
   checkMandatoryUpdateOnLaunch(false).catch(() => {});
   return guideOpen;
 });
 
-ipcMain.handle("shell:navigate", (_e, rawUrl) => {
-  let target = String(rawUrl || "").trim();
-  if (!target) return;
-  if (!/^https?:\/\//i.test(target)) {
-    target = `https://${target}`;
+ipcMain.handle("shell:toggle-bookmarks", (_e, open) => {
+  bookmarksOpen = typeof open === "boolean" ? open : !bookmarksOpen;
+  if (bookmarksOpen) {
+    drawerOpen = false;
+    guideOpen = false;
   }
+  layoutViews();
+  sendShellState();
+  return bookmarksOpen;
+});
+
+ipcMain.handle("bookmarks:list", () => getBookmarks());
+
+ipcMain.handle("bookmarks:toggle", () => {
+  const cur = String(currentBrowserUrl || "").trim();
+  if (!/^https?:\/\//i.test(cur)) return getBookmarks();
+  const list = getBookmarks();
+  const idx = list.findIndex((b) => b.url.trim().toLowerCase() === cur.toLowerCase());
+  if (idx >= 0) {
+    list.splice(idx, 1);
+  } else {
+    let host = cur;
+    try { host = new URL(cur).hostname; } catch {}
+    const title = (browserView && !browserView.webContents.isDestroyed() ? browserView.webContents.getTitle() : "") || host;
+    list.unshift({ title: String(title).slice(0, 80), url: cur });
+  }
+  saveBookmarks(list);
+  sendShellState();
+  return list;
+});
+
+ipcMain.handle("bookmarks:remove", (_e, url) => {
+  const target = String(url || "").trim().toLowerCase();
+  const list = getBookmarks().filter((b) => b.url.trim().toLowerCase() !== target);
+  saveBookmarks(list);
+  sendShellState();
+  return list;
+});
+
+ipcMain.handle("bookmarks:open", (_e, url) => {
+  const target = normalizeUserInputToUrl(url);
+  if (!target) return;
+  activeTab = "browser";
+  bookmarksOpen = false;
+  currentBrowserUrl = target;
+  entryBrowserUrl = target;
+  recentUserClicks = [];
+  streamSniffer.clearForNewPage(target);
+  layoutViews();
+  sendShellState();
+  browserView.webContents.loadURL(target).catch(() => {});
+});
+
+ipcMain.handle("shell:navigate", (_e, rawUrl) => {
+  const target = normalizeUserInputToUrl(rawUrl);
+  if (!target) return;
   if (activeTab === "room") {
     currentRoomUrl = target;
     configStore.set("serverUrl", target);
-    roomView.webContents.loadURL(target);
+    sendShellState();
+    roomView.webContents.loadURL(target).catch(() => {});
   } else {
     currentBrowserUrl = target;
     entryBrowserUrl = target;
     recentUserClicks = [];
     streamSniffer.clearForNewPage(target);
-    browserView.webContents.loadURL(target);
+    sendShellState();
+    browserView.webContents.loadURL(target).catch(() => {});
   }
-  sendShellState();
 });
 
 ipcMain.handle("shell:nav-action", (_e, action) => {
@@ -679,13 +805,20 @@ ipcMain.on("browser:media-signal", (_e, payload) => {
 });
 
 ipcMain.handle("streams:clear", () => {
+  hasUnviewedStreams = false;
+  lastKnownStreamCount = 0;
   streamSniffer.clearForNewPage(currentBrowserUrl);
+  layoutViews();
+  sendShellState();
 });
 
 ipcMain.handle("streams:extract-current-page", async () => {
   if (!currentBrowserUrl || !/^https?:\/\//i.test(currentBrowserUrl)) return;
   activeTab = "room";
   drawerOpen = false;
+  bookmarksOpen = false;
+  guideOpen = false;
+  hasUnviewedStreams = false;
   layoutViews();
   sendShellState();
   const urlStr = JSON.stringify(currentBrowserUrl);
@@ -1043,6 +1176,9 @@ ipcMain.handle("streams:play-in-room", async (_e, { videoStream, audioStream }) 
 
   activeTab = "room";
   drawerOpen = false;
+  bookmarksOpen = false;
+  guideOpen = false;
+  hasUnviewedStreams = false;
   layoutViews();
   sendShellState();
 

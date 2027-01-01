@@ -131,6 +131,17 @@ class GeckoBrowserController(
             }
         }
 
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (url.isNotBlank() && url != "about:blank") {
+                    currentUrl = url
+                    streamSniffer.activePageUrl = url
+                    syncShieldStateToExtension(url)
+                    onLocationChanged(url)
+                }
+            }
+        }
+
         session.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(
                 session: GeckoSession,
@@ -345,6 +356,10 @@ class GeckoBrowserController(
         currentUrl = url
         if (resetClickTrail || entryPageUrl.isBlank()) {
             clearUserClicks(url)
+        }
+        if (url.isNotBlank() && url != "about:blank") {
+            streamSniffer.activePageUrl = url
+            onLocationChanged(url)
         }
         session.loadUri(url)
     }

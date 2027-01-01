@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -62,10 +63,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnShield: Button
     private lateinit var btnTabRoom: LinearLayout
     private lateinit var btnTabBrowser: LinearLayout
-    private lateinit var btnStreams: LinearLayout
-    private lateinit var tvStreamLabel: TextView
+    private lateinit var tvRoomLabel: TextView
     private lateinit var btnGuide: Button
+    private lateinit var btnStar: Button
+    private lateinit var btnBookmarks: Button
     private lateinit var btnHome: Button
+    private lateinit var roomStreamsPanel: LinearLayout
+    private lateinit var tvRoomStreamsTitle: TextView
+    private lateinit var btnOpenRoomStreams: Button
+    private lateinit var btnClearRoomStreams: Button
     private lateinit var guestAssistBanner: LinearLayout
     private lateinit var btnCancelGuestAssist: Button
 
@@ -116,10 +122,15 @@ class MainActivity : AppCompatActivity() {
         btnShield = findViewById(R.id.btnShield)
         btnTabRoom = findViewById(R.id.btnTabRoom)
         btnTabBrowser = findViewById(R.id.btnTabBrowser)
-        btnStreams = findViewById(R.id.btnStreams)
-        tvStreamLabel = findViewById(R.id.tvStreamLabel)
+        tvRoomLabel = findViewById(R.id.tvRoomLabel)
         btnGuide = findViewById(R.id.btnGuide)
+        btnStar = findViewById(R.id.btnStar)
+        btnBookmarks = findViewById(R.id.btnBookmarks)
         btnHome = findViewById(R.id.btnHome)
+        roomStreamsPanel = findViewById(R.id.roomStreamsPanel)
+        tvRoomStreamsTitle = findViewById(R.id.tvRoomStreamsTitle)
+        btnOpenRoomStreams = findViewById(R.id.btnOpenRoomStreams)
+        btnClearRoomStreams = findViewById(R.id.btnClearRoomStreams)
         guestAssistBanner = findViewById(R.id.guestAssistBanner)
         btnCancelGuestAssist = findViewById(R.id.btnCancelGuestAssist)
         val btnGo: Button = findViewById(R.id.btnGo)
@@ -188,8 +199,11 @@ class MainActivity : AppCompatActivity() {
                     adBlockEngine.resetPageCounter()
                 }
                 runOnUiThread {
-                    if (!showingRoom) etUrl.setText(url)
+                    if (!showingRoom && !etUrl.hasFocus()) {
+                        etUrl.setText(url)
+                    }
                     updateShieldButton()
+                    updateStarButton()
                 }
             },
             onTitleChanged = { _ -> },
@@ -213,10 +227,18 @@ class MainActivity : AppCompatActivity() {
             switchTab(showRoom = false)
             checkMandatoryUpdateOnLaunch(force = false)
         }
-        btnStreams.setOnClickListener {
+        btnOpenRoomStreams.setOnClickListener {
             openStreamSelector()
             checkMandatoryUpdateOnLaunch(force = false)
         }
+        btnClearRoomStreams.setOnClickListener {
+            hasUnviewedStreams = false
+            latestStreams = emptyList()
+            streamSniffer.clearForNewTopLevelPage(currentBrowserUrl)
+            updateStreamsButton()
+        }
+        btnStar.setOnClickListener { toggleCurrentBookmark() }
+        btnBookmarks.setOnClickListener { showBookmarksDialog() }
         btnGuide.setOnClickListener {
             showQuickGuideDialog()
             checkMandatoryUpdateOnLaunch(force = false)
@@ -272,6 +294,9 @@ class MainActivity : AppCompatActivity() {
 
         updateTabStyles()
         updateShieldButton()
+        updateStarButton()
+        updateStreamsButton()
+        addressBar.visibility = if (showingRoom) View.GONE else View.VISIBLE
         checkMandatoryUpdateOnLaunch(force = true)
     }
 
@@ -291,8 +316,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateStreamsButton() {
-        tvStreamLabel.text = "Stream"
-        btnStreams.isSelected = hasUnviewedStreams
+        val count = latestStreams.size
+        tvRoomLabel.text = if (count > 0) "Room ($count)" else "Room"
+        tvRoomStreamsTitle.text = "Flussi rilevati ($count)"
+        roomStreamsPanel.visibility = if (showingRoom && count > 0) View.VISIBLE else View.GONE
+        updateTabStyles()
     }
 
     private fun updateShieldButton() {
@@ -300,31 +328,144 @@ class MainActivity : AppCompatActivity() {
         val enabled = adBlockEngine.isShieldEnabledForUrl(currentBrowserUrl)
         val count = adBlockEngine.blockedOnCurrentPage
         if (enabled) {
-            btnShield.text = if (count > 0) "Shield ($count)" else "Shield: ON"
+            btnShield.text = if (count > 0) "Shield ($count)" else "Shield"
             btnShield.setTextColor(Color.parseColor("#6EE7B7"))
         } else {
-            btnShield.text = "Shield: OFF"
+            btnShield.text = "Shield OFF"
             btnShield.setTextColor(Color.parseColor("#FCA5A5"))
         }
     }
 
     private fun switchTab(showRoom: Boolean) {
+        val hadUnviewed = hasUnviewedStreams && latestStreams.isNotEmpty()
         showingRoom = showRoom
         roomPane.visibility = if (showRoom) View.VISIBLE else View.GONE
         browserGeckoView.visibility = if (showRoom) View.GONE else View.VISIBLE
+        addressBar.visibility = if (showRoom) View.GONE else View.VISIBLE
         nativePlayerController.setRoomTabVisibility(showRoom)
-        etUrl.setText(
-            if (showRoom) (roomWebView.url ?: prefs.getString("server_url", ""))
-            else geckoBrowser.currentUrl
-        )
+        if (!showRoom) {
+            etUrl.setText(geckoBrowser.currentUrl)
+            updateStarButton()
+        } else {
+            hideKeyboard()
+        }
         updateTabStyles()
         updateShieldButton()
-        checkMandatoryUpdateOnLaunch(force = true)
+        updateStreamsButton()
+        checkMandatoryUpdateOnLaunch(force = false)
+        if (showRoom && hadUnviewed) {
+            hasUnviewedStreams = false
+            updateTabStyles()
+            openStreamSelector()
+        }
     }
 
     private fun updateTabStyles() {
-        btnTabRoom.isSelected = showingRoom
         btnTabBrowser.isSelected = !showingRoom
+        // Illuminate Room tile when active OR when unviewed streams were captured in Browser!
+        btnTabRoom.isSelected = showingRoom || (hasUnviewedStreams && latestStreams.isNotEmpty())
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(etUrl.windowToken, 0)
+        etUrl.clearFocus()
+    }
+
+    private fun loadBookmarks(): MutableList<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        val raw = prefs.getString("browser_bookmarks", "[]") ?: "[]"
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val u = obj.optString("url", "").trim()
+                val t = obj.optString("title", u).trim().ifBlank { u }
+                if (u.startsWith("http")) out.add(t to u)
+            }
+        }
+        return out
+    }
+
+    private fun saveBookmarks(list: List<Pair<String, String>>) {
+        val arr = JSONArray()
+        for ((t, u) in list) {
+            arr.put(JSONObject().apply {
+                put("title", t.take(80))
+                put("url", u)
+            })
+        }
+        prefs.edit().putString("browser_bookmarks", arr.toString()).apply()
+    }
+
+    private fun updateStarButton() {
+        val cur = geckoBrowser.currentUrl.ifBlank { currentBrowserUrl }.trim()
+        val saved = loadBookmarks().any { it.second.equals(cur, ignoreCase = true) }
+        btnStar.text = if (saved) "★" else "☆"
+        btnStar.setTextColor(Color.parseColor(if (saved) "#FBBF24" else "#E6EDF7"))
+    }
+
+    private fun toggleCurrentBookmark() {
+        val cur = geckoBrowser.currentUrl.ifBlank { currentBrowserUrl }.trim()
+        if (!cur.startsWith("http://") && !cur.startsWith("https://")) {
+            Toast.makeText(this, "Apri prima un sito valido nel Browser.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val list = loadBookmarks()
+        val idx = list.indexOfFirst { it.second.equals(cur, ignoreCase = true) }
+        if (idx >= 0) {
+            list.removeAt(idx)
+            saveBookmarks(list)
+            Toast.makeText(this, "Rimosso dai preferiti", Toast.LENGTH_SHORT).show()
+        } else {
+            val host = runCatching { Uri.parse(cur).host ?: cur }.getOrDefault(cur)
+            val title = geckoBrowser.currentTitle.ifBlank { host }
+            list.add(0, title to cur)
+            saveBookmarks(list)
+            Toast.makeText(this, "Salvato nei preferiti", Toast.LENGTH_SHORT).show()
+        }
+        updateStarButton()
+    }
+
+    private fun showBookmarksDialog() {
+        val list = loadBookmarks()
+        val items = ArrayList<String>()
+        items.add("+ Aggiungi pagina attuale")
+        for ((t, u) in list) {
+            val host = runCatching { Uri.parse(u).host ?: u }.getOrDefault(u)
+            items.add("★ $t ($host)")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Preferiti Browser (${list.size})")
+            .setItems(items.toTypedArray()) { _, which ->
+                if (which == 0) {
+                    toggleCurrentBookmark()
+                } else {
+                    val (t, u) = list[which - 1]
+                    AlertDialog.Builder(this)
+                        .setTitle(t)
+                        .setMessage(u)
+                        .setPositiveButton("Apri") { _, _ ->
+                            currentBrowserUrl = u
+                            etUrl.setText(u)
+                            hideKeyboard()
+                            streamSniffer.clearForNewTopLevelPage(u)
+                            adBlockEngine.resetPageCounter()
+                            geckoBrowser.loadUrl(u, resetClickTrail = true)
+                            updateStarButton()
+                        }
+                        .setNegativeButton("Elimina") { _, _ ->
+                            list.removeAt(which - 1)
+                            saveBookmarks(list)
+                            updateStarButton()
+                            Toast.makeText(this, "Preferito eliminato", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNeutralButton("Annulla", null)
+                        .show()
+                }
+            }
+            .setNegativeButton("Chiudi", null)
+            .show()
     }
 
     private fun applyFullscreenMode(fullscreen: Boolean) {
@@ -349,7 +490,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             topModeBar.visibility = View.VISIBLE
-            addressBar.visibility = View.VISIBLE
+            addressBar.visibility = if (showingRoom) View.GONE else View.VISIBLE
             nativePlayerHeader.visibility = View.VISIBLE
             roomWebView.visibility = View.VISIBLE
             nativePlayerContainer.layoutParams = LinearLayout.LayoutParams(
@@ -379,9 +520,9 @@ class MainActivity : AppCompatActivity() {
             Browser con AdBlock + stanze sincronizzate: ogni partecipante riproduce lo stream dal proprio IP in sincronia (Play/Pausa/Seek).
 
             1. SE SEI ADMIN (crei la stanza)
-            • Nella scheda Room tocca "Create Room" (usa ⌂ Home per tornare qui).
-            • Apri Browser, vai sul sito desiderato e avvia il video.
-            • Tocca Stream e scegli lo stream migliore (o Video + Audio).
+            • Nella scheda Room tocca "Create Room".
+            • Apri Browser (1ª scheda), cerca un sito o usa i Preferiti (☆/☰) e avvia il video.
+            • La scheda Room si illumina: toccala e scegli lo stream dal pannello dedicato (o Video + Audio).
 
             2. SE SEI GUEST (entri con codice)
             • Inserisci nome e codice stanza e premi Join.
@@ -400,12 +541,25 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun navigateCurrentTab() {
-        var url = etUrl.text.toString().trim()
-        if (url.isEmpty()) return
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            url = "https://$url"
+    private fun normalizeUserInputToUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed
         }
+        val looksLikeDomain = !trimmed.contains(" ") && trimmed.contains(".")
+        return if (looksLikeDomain) {
+            "https://$trimmed"
+        } else {
+            "https://www.google.com/search?q=" + Uri.encode(trimmed)
+        }
+    }
+
+    private fun navigateCurrentTab() {
+        val url = normalizeUserInputToUrl(etUrl.text.toString())
+        if (url.isEmpty()) return
+        etUrl.setText(url)
+        hideKeyboard()
         if (showingRoom) {
             prefs.edit().putString("server_url", url).apply()
             roomWebView.loadUrl(url)
@@ -414,6 +568,7 @@ class MainActivity : AppCompatActivity() {
             streamSniffer.clearForNewTopLevelPage(url)
             adBlockEngine.resetPageCounter()
             geckoBrowser.loadUrl(url, resetClickTrail = true)
+            updateStarButton()
         }
     }
 

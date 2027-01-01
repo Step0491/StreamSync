@@ -1,7 +1,8 @@
 "use strict";
 
-const btnTabRoom = document.getElementById("btn-tab-room");
 const btnTabBrowser = document.getElementById("btn-tab-browser");
+const btnTabRoom = document.getElementById("btn-tab-room");
+const labelRoom = document.getElementById("label-room");
 const btnBack = document.getElementById("btn-back");
 const btnForward = document.getElementById("btn-forward");
 const btnReload = document.getElementById("btn-reload");
@@ -9,11 +10,19 @@ const btnHome = document.getElementById("btn-home");
 const btnShield = document.getElementById("btn-shield");
 const urlForm = document.getElementById("url-form");
 const urlInput = document.getElementById("url-input");
-const btnStreams = document.getElementById("btn-streams");
-const labelStreams = document.getElementById("label-streams");
+const btnStar = document.getElementById("btn-star");
+const btnBookmarks = document.getElementById("btn-bookmarks");
 const btnGuide = document.getElementById("btn-guide");
 const guideDrawer = document.getElementById("guide-drawer");
 const btnCloseGuide = document.getElementById("btn-close-guide");
+const bookmarksDrawer = document.getElementById("bookmarks-drawer");
+const bookmarksContent = document.getElementById("bookmarks-content");
+const btnAddBookmark = document.getElementById("btn-add-bookmark");
+const btnCloseBookmarks = document.getElementById("btn-close-bookmarks");
+const roomStreamsBar = document.getElementById("room-streams-bar");
+const roomStreamsText = document.getElementById("room-streams-text");
+const btnOpenRoomStreams = document.getElementById("btn-open-room-streams");
+const btnClearRoomStreamsBar = document.getElementById("btn-clear-room-streams-bar");
 const updateBar = document.getElementById("update-bar");
 const updateBarText = document.getElementById("update-bar-text");
 const updateFill = document.getElementById("update-fill");
@@ -40,7 +49,12 @@ btnForward.addEventListener("click", () => window.StreamSyncShell.navAction("for
 btnReload.addEventListener("click", () => window.StreamSyncShell.navAction("reload"));
 if (btnHome) btnHome.addEventListener("click", () => window.StreamSyncShell.goHome());
 btnShield.addEventListener("click", () => window.StreamSyncShell.toggleShield());
-btnStreams.addEventListener("click", () => window.StreamSyncShell.toggleDrawer());
+if (btnStar) btnStar.addEventListener("click", () => window.StreamSyncShell.toggleBookmark());
+if (btnBookmarks) btnBookmarks.addEventListener("click", () => window.StreamSyncShell.toggleBookmarks());
+if (btnCloseBookmarks) btnCloseBookmarks.addEventListener("click", () => window.StreamSyncShell.toggleBookmarks(false));
+if (btnAddBookmark) btnAddBookmark.addEventListener("click", () => window.StreamSyncShell.toggleBookmark());
+if (btnOpenRoomStreams) btnOpenRoomStreams.addEventListener("click", () => window.StreamSyncShell.toggleDrawer(true));
+if (btnClearRoomStreamsBar) btnClearRoomStreamsBar.addEventListener("click", () => window.StreamSyncShell.clearStreams());
 if (btnGuide) btnGuide.addEventListener("click", () => window.StreamSyncShell.toggleGuide());
 if (btnCloseGuide) btnCloseGuide.addEventListener("click", () => window.StreamSyncShell.toggleGuide(false));
 
@@ -67,6 +81,7 @@ if (btnCancelGuestAssist) {
 
 urlForm.addEventListener("submit", (e) => {
   e.preventDefault();
+  urlInput.blur();
   window.StreamSyncShell.navigate(urlInput.value);
 });
 
@@ -77,10 +92,66 @@ document.querySelectorAll(".dtab").forEach((btn) => {
   });
 });
 
+function renderBookmarks(list) {
+  if (!bookmarksContent) return;
+  bookmarksContent.innerHTML = "";
+  const items = Array.isArray(list) ? list : [];
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-msg";
+    empty.textContent = "Nessun preferito salvato. Clicca la stellina ☆ nella barra indirizzi per salvare un sito.";
+    bookmarksContent.appendChild(empty);
+    return;
+  }
+  items.forEach((b) => {
+    const row = document.createElement("div");
+    row.className = "bookmark-row";
+    const info = document.createElement("div");
+    info.className = "bookmark-info";
+    info.addEventListener("click", () => window.StreamSyncShell.openBookmark(b.url));
+    const t = document.createElement("div");
+    t.className = "bookmark-title";
+    t.textContent = `★ ${b.title || shortUrl(b.url)}`;
+    const u = document.createElement("div");
+    u.className = "bookmark-url";
+    u.textContent = b.url;
+    info.append(t, u);
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn-sm btn-warn";
+    del.textContent = "✕";
+    del.title = "Elimina preferito";
+    del.addEventListener("click", () => window.StreamSyncShell.removeBookmark(b.url));
+    row.append(info, del);
+    bookmarksContent.appendChild(row);
+  });
+}
+
 window.StreamSyncShell.onShellState((state) => {
   const isRoom = state.activeTab === "room";
+  if (typeof state.topOffset === "number") {
+    document.documentElement.style.setProperty("--drawer-top", `${state.topOffset}px`);
+  }
   btnTabRoom.classList.toggle("active", isRoom);
   btnTabBrowser.classList.toggle("active", !isRoom);
+  btnTabRoom.classList.toggle("has-streams", !isRoom && Boolean(state.hasUnviewedStreams));
+
+  const sCount = typeof state.streamCount === "number" ? state.streamCount : latestStreams.length;
+  if (labelRoom) {
+    labelRoom.textContent = sCount > 0 ? `Room (${sCount})` : "Room";
+  }
+
+  document.querySelectorAll(".browser-only").forEach((el) => {
+    el.classList.toggle("hidden", isRoom);
+  });
+
+  if (roomStreamsBar) {
+    roomStreamsBar.classList.toggle("hidden", !state.roomStreamsBarVisible);
+  }
+  if (roomStreamsText) {
+    roomStreamsText.textContent = `Flussi rilevati (${sCount}) — scegli lo stream da trasmettere in Room`;
+  }
+
   btnBack.disabled = !state.canGoBack;
   btnForward.disabled = !state.canGoForward;
 
@@ -88,7 +159,11 @@ window.StreamSyncShell.onShellState((state) => {
     urlInput.value = state.url || "";
   }
 
-  btnShield.classList.toggle("hidden", isRoom);
+  if (btnStar) {
+    btnStar.textContent = state.isBookmarked ? "★" : "☆";
+    btnStar.classList.toggle("saved", Boolean(state.isBookmarked));
+  }
+
   if (state.shield) {
     btnShield.classList.toggle("off", !state.shield.enabled);
     btnShield.textContent = state.shield.enabled
@@ -104,6 +179,12 @@ window.StreamSyncShell.onShellState((state) => {
   if (guideDrawer) {
     guideDrawer.classList.toggle("hidden", !state.guideOpen);
   }
+  if (bookmarksDrawer) {
+    bookmarksDrawer.classList.toggle("hidden", !state.bookmarksOpen);
+    if (state.bookmarksOpen) {
+      renderBookmarks(state.bookmarks || []);
+    }
+  }
   if (btnGuide) {
     btnGuide.classList.toggle("active", Boolean(state.guideOpen));
   }
@@ -115,8 +196,12 @@ window.StreamSyncShell.onShellState((state) => {
 
 window.StreamSyncShell.onStreamsUpdated((streams) => {
   latestStreams = Array.isArray(streams) ? streams : [];
-  labelStreams.textContent = `Streams (${latestStreams.length})`;
-  btnStreams.classList.toggle("has-items", latestStreams.length > 0);
+  if (labelRoom) {
+    labelRoom.textContent = latestStreams.length > 0 ? `Room (${latestStreams.length})` : "Room";
+  }
+  if (roomStreamsText) {
+    roomStreamsText.textContent = `Flussi rilevati (${latestStreams.length}) — scegli lo stream da trasmettere in Room`;
+  }
   if (!drawer.classList.contains("hidden")) {
     renderDrawer();
   }
