@@ -355,6 +355,9 @@ button:disabled { opacity: 0.6; cursor: not-allowed; }
 .player-stage {
   position: relative;
   width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000;
 }
 
 video {
@@ -363,6 +366,101 @@ video {
   background: #000;
   border-radius: 8px;
   display: block;
+}
+
+.player-overlay-top-right {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.65rem;
+  z-index: 5;
+  display: flex;
+  gap: 0.4rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.player-overlay-center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 1.15rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.player-stage:hover .player-overlay-center,
+.player-stage:hover .player-overlay-top-right,
+.player-stage:focus-within .player-overlay-center,
+.player-stage:focus-within .player-overlay-top-right,
+.player-stage.controls-visible .player-overlay-center,
+.player-stage.controls-visible .player-overlay-top-right {
+  opacity: 1;
+  pointer-events: none;
+}
+
+.player-stage:hover .player-overlay-btn,
+.player-stage:hover .player-webrtc-btn,
+.player-stage:focus-within .player-overlay-btn,
+.player-stage:focus-within .player-webrtc-btn,
+.player-stage.controls-visible .player-overlay-btn,
+.player-stage.controls-visible .player-webrtc-btn {
+  pointer-events: auto;
+}
+
+.player-overlay-btn {
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(11, 15, 23, 0.68);
+  backdrop-filter: blur(4px);
+  color: #f8fafc;
+  font-size: 1.1rem;
+  font-weight: 700;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.player-overlay-btn span {
+  font-size: 0.68rem;
+  font-weight: 700;
+  margin-top: 2px;
+  letter-spacing: 0.01em;
+}
+
+.player-overlay-btn:hover {
+  background: rgba(99, 102, 241, 0.85);
+  transform: scale(1.06);
+}
+
+.player-overlay-btn:active {
+  transform: scale(0.94);
+}
+
+.player-overlay-play {
+  width: 66px;
+  height: 66px;
+  font-size: 1.45rem;
+  background: rgba(99, 102, 241, 0.82);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.player-webrtc-btn {
+  background: rgba(11, 15, 23, 0.78);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
 }
 
 .autoplay-overlay {
@@ -376,13 +474,7 @@ video {
   border-radius: 999px;
   background: rgba(99, 102, 241, 0.94);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
-  z-index: 4;
-}
-
-.seek-controls-bar {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
+  z-index: 6;
 }
 
 .sync-log {

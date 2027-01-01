@@ -1,8 +1,11 @@
 package com.streamsync.app.player
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -43,7 +46,9 @@ class NativeRoomPlayerController(
     private val roomWebView: WebView,
     private val defaultUserAgent: String,
     private val onFullscreenToggle: (Boolean) -> Unit,
-    private val onExtractSourceUrlRequested: (sourceUrl: String, wantPaired: Boolean, streamHintJson: String) -> Unit = { _, _, _ -> }
+    private val onExtractSourceUrlRequested: (sourceUrl: String, wantPaired: Boolean, streamHintJson: String) -> Unit = { _, _, _ -> },
+    private val seekBackOverlay: View? = null,
+    private val seekFwdOverlay: View? = null
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
@@ -71,6 +76,60 @@ class NativeRoomPlayerController(
         }
     }
 
+    private var doubleTapSeekHandled = false
+    private val seekOverlayFadeMs = 650L
+
+    private fun flashSeekOverlay(overlay: View?) {
+        overlay ?: return
+        overlay.animate().cancel()
+        overlay.alpha = 1f
+        overlay.visibility = View.VISIBLE
+        overlay.animate()
+            .alpha(0f)
+            .setStartDelay(220L)
+            .setDuration(seekOverlayFadeMs)
+            .withEndAction { overlay.visibility = View.GONE }
+            .start()
+    }
+
+    private fun seekByDeltaMs(deltaMs: Long) {
+        if (!hasActiveMedia) return
+        val current = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val duration = exoPlayer.duration
+        val target = if (duration > 0 && duration != C.TIME_UNSET) {
+            (current + deltaMs).coerceIn(0L, duration)
+        } else {
+            (current + deltaMs).coerceAtLeast(0L)
+        }
+        exoPlayer.seekTo(target)
+        flashSeekOverlay(if (deltaMs < 0) seekBackOverlay else seekFwdOverlay)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupDoubleTapSeek() {
+        val gestureDetector = GestureDetector(
+            context,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (!hasActiveMedia) return false
+                    val width = playerView.width
+                    if (width <= 0) return false
+                    doubleTapSeekHandled = true
+                    val deltaMs = if (e.x < width / 2f) -10_000L else 10_000L
+                    seekByDeltaMs(deltaMs)
+                    return true
+                }
+            }
+        )
+        playerView.setOnTouchListener { _, event ->
+            doubleTapSeekHandled = false
+            gestureDetector.onTouchEvent(event)
+            doubleTapSeekHandled
+        }
+    }
+
     init {
         playerView.player = exoPlayer
         playerView.setShowSubtitleButton(true)
@@ -78,6 +137,7 @@ class NativeRoomPlayerController(
             isFullscreen = full
             onFullscreenToggle(full)
         }
+        setupDoubleTapSeek()
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {

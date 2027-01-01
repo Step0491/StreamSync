@@ -53,7 +53,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var roomPane: LinearLayout
     private lateinit var nativePlayerContainer: LinearLayout
     private lateinit var nativePlayerHeader: LinearLayout
+    private lateinit var nativePlayerFrame: android.widget.FrameLayout
     private lateinit var nativePlayerView: PlayerView
+    private lateinit var tvSeekBackOverlay: TextView
+    private lateinit var tvSeekFwdOverlay: TextView
     private lateinit var tvNativePlayerTitle: TextView
     private lateinit var tvNativePlayerBadge: TextView
 
@@ -112,7 +115,10 @@ class MainActivity : AppCompatActivity() {
         roomPane = findViewById(R.id.roomPane)
         nativePlayerContainer = findViewById(R.id.nativePlayerContainer)
         nativePlayerHeader = findViewById(R.id.nativePlayerHeader)
+        nativePlayerFrame = findViewById(R.id.nativePlayerFrame)
         nativePlayerView = findViewById(R.id.nativePlayerView)
+        tvSeekBackOverlay = findViewById(R.id.tvSeekBackOverlay)
+        tvSeekFwdOverlay = findViewById(R.id.tvSeekFwdOverlay)
         tvNativePlayerTitle = findViewById(R.id.tvNativePlayerTitle)
         tvNativePlayerBadge = findViewById(R.id.tvNativePlayerBadge)
 
@@ -182,7 +188,9 @@ class MainActivity : AppCompatActivity() {
             onFullscreenToggle = { fullscreen -> applyFullscreenMode(fullscreen) },
             onExtractSourceUrlRequested = { srcUrl, wantPaired, streamHintJson ->
                 extractStreamSilentlyForGuest(srcUrl, wantPaired, streamHintJson)
-            }
+            },
+            seekBackOverlay = tvSeekBackOverlay,
+            seekFwdOverlay = tvSeekFwdOverlay
         )
 
         // Initialize Mozilla GeckoView (Firefox Engine) + Built-In WebExtension Sniffer & Shield
@@ -481,7 +489,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            nativePlayerView.layoutParams = LinearLayout.LayoutParams(
+            nativePlayerFrame.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
@@ -497,7 +505,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            nativePlayerView.layoutParams = LinearLayout.LayoutParams(
+            nativePlayerFrame.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 (225 * density).toInt()
             )

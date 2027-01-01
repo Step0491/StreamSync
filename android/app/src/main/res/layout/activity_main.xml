@@ -291,14 +291,59 @@
                         android:textSize="11sp" />
                 </LinearLayout>
 
-                <androidx.media3.ui.PlayerView
-                    android:id="@+id/nativePlayerView"
+                <FrameLayout
+                    android:id="@+id/nativePlayerFrame"
                     android:layout_width="match_parent"
                     android:layout_height="225dp"
-                    android:background="#000000"
-                    app:resize_mode="fit"
-                    app:show_buffering="always"
-                    app:use_controller="true" />
+                    android:background="#000000">
+
+                    <androidx.media3.ui.PlayerView
+                        android:id="@+id/nativePlayerView"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="#000000"
+                        app:resize_mode="fit"
+                        app:show_buffering="always"
+                        app:use_controller="true" />
+
+                    <TextView
+                        android:id="@+id/tvSeekBackOverlay"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="start|center_vertical"
+                        android:layout_marginStart="28dp"
+                        android:background="@drawable/bg_nav_tile"
+                        android:elevation="8dp"
+                        android:gravity="center"
+                        android:paddingStart="16dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="16dp"
+                        android:paddingBottom="10dp"
+                        android:text="&#171; -10s"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/tvSeekFwdOverlay"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="end|center_vertical"
+                        android:layout_marginEnd="28dp"
+                        android:background="@drawable/bg_nav_tile"
+                        android:elevation="8dp"
+                        android:gravity="center"
+                        android:paddingStart="16dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="16dp"
+                        android:paddingBottom="10dp"
+                        android:text="+10s &#187;"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+                </FrameLayout>
             </LinearLayout>
 
             <!-- Dedicated Detected Streams Panel merged into Room -->

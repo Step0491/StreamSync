@@ -25,9 +25,11 @@ const waitingHostBanner = document.getElementById("waiting-host-banner");
 
 const videoEl = document.getElementById("video-player");
 const audioEl = document.getElementById("audio-player");
+const playerStage = document.getElementById("player-stage");
 const autoplayOverlay = document.getElementById("autoplay-overlay");
 const btnSeekBack10 = document.getElementById("btn-seek-back-10");
 const btnSeekFwd10 = document.getElementById("btn-seek-fwd-10");
+const btnOverlayPlay = document.getElementById("btn-overlay-play");
 const manifestAudioBar = document.getElementById("manifest-audio-bar");
 const manifestAudioSelect = document.getElementById("manifest-audio-select");
 
@@ -1585,6 +1587,27 @@ function connectToRoom(roomId) {
   };
 }
 
+let overlayHideTimer = null;
+
+function updateOverlayPlayIcon() {
+  if (!btnOverlayPlay) return;
+  btnOverlayPlay.innerHTML = videoEl.paused ? "&#9654;" : "&#10074;&#10074;";
+  btnOverlayPlay.title = videoEl.paused ? "Play" : "Pausa";
+}
+
+function showPlayerOverlayBriefly() {
+  if (!playerStage) return;
+  playerStage.classList.add("controls-visible");
+  clearTimeout(overlayHideTimer);
+  if (!videoEl.paused) {
+    overlayHideTimer = setTimeout(() => {
+      if (!videoEl.paused) {
+        playerStage.classList.remove("controls-visible");
+      }
+    }, 2400);
+  }
+}
+
 function seekBySeconds(deltaSec) {
   if (hasNativeAndroidPlayer || videoEl.readyState < 1) return;
   const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : Infinity;
@@ -1593,14 +1616,48 @@ function seekBySeconds(deltaSec) {
   if (dualSyncActive && audioEl.readyState >= 1) {
     audioEl.currentTime = next;
   }
+  showPlayerOverlayBriefly();
 }
 
 if (btnSeekBack10) {
-  btnSeekBack10.addEventListener("click", () => seekBySeconds(-10));
+  btnSeekBack10.addEventListener("click", (e) => {
+    e.stopPropagation();
+    seekBySeconds(-10);
+  });
 }
 if (btnSeekFwd10) {
-  btnSeekFwd10.addEventListener("click", () => seekBySeconds(10));
+  btnSeekFwd10.addEventListener("click", (e) => {
+    e.stopPropagation();
+    seekBySeconds(10);
+  });
 }
+if (btnOverlayPlay) {
+  btnOverlayPlay.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (hasNativeAndroidPlayer) return;
+    if (videoEl.paused) {
+      videoEl.play().catch(() => {});
+    } else {
+      videoEl.pause();
+    }
+    updateOverlayPlayIcon();
+    showPlayerOverlayBriefly();
+  });
+}
+if (playerStage) {
+  playerStage.addEventListener("mousemove", showPlayerOverlayBriefly);
+  playerStage.addEventListener("touchstart", showPlayerOverlayBriefly, { passive: true });
+}
+videoEl.addEventListener("play", () => {
+  updateOverlayPlayIcon();
+  showPlayerOverlayBriefly();
+});
+videoEl.addEventListener("pause", () => {
+  updateOverlayPlayIcon();
+  clearTimeout(overlayHideTimer);
+  if (playerStage) playerStage.classList.add("controls-visible");
+});
+updateOverlayPlayIcon();
 
 document.addEventListener("keydown", (e) => {
   if (hasNativeAndroidPlayer) return;
