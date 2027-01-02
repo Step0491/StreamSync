@@ -51,6 +51,7 @@ class NativeRoomPlayerController(
     private val seekFwdOverlay: View? = null
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val localStreamProxy = LocalStreamProxy(defaultUserAgent)
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context)
         .setSeekBackIncrementMs(10_000L)
         .setSeekForwardIncrementMs(10_000L)
@@ -278,6 +279,15 @@ class NativeRoomPlayerController(
             val httpFactory = buildHttpFactory(headers)
             val videoSource = createMediaSource(videoUrl, isHls, isDash, httpFactory)
 
+            // Register on loopback 127.0.0.1 proxy so roomWebView can captureStream() for iOS/Web WebRTC
+            localStreamProxy.registerStream(
+                videoUrl = videoUrl,
+                audioUrl = audioUrl,
+                isHls = isHls,
+                isDash = isDash,
+                headers = headers
+            )
+
             val finalSource: MediaSource = if (!audioUrl.isNullOrBlank()) {
                 val lowerAudio = audioUrl.lowercase(Locale.ROOT)
                 val audioIsHls = lowerAudio.contains(".m3u8") || lowerAudio.contains("mpegurl")
@@ -445,6 +455,7 @@ class NativeRoomPlayerController(
         mainHandler.removeCallbacks(stateTicker)
         mainHandler.removeCallbacks(clearSuppressRunnable)
         mainHandler.removeCallbacks(bufferingStartRunnable)
+        localStreamProxy.stop()
         exoPlayer.release()
     }
 
@@ -539,6 +550,17 @@ class NativeRoomPlayerController(
             mainHandler.post {
                 onExtractSourceUrlRequested(clean, wantPaired, hintStr)
             }
+        }
+
+        @JavascriptInterface
+        fun getLocalProxyStreamInfo(): String {
+            return JSONObject().apply {
+                put("video_url", localStreamProxy.getProxiedVideoUrl())
+                put("audio_url", localStreamProxy.getProxiedAudioUrl())
+                put("is_hls", localStreamProxy.isActiveHls())
+                put("is_dash", localStreamProxy.isActiveDash())
+                put("port", localStreamProxy.getPort())
+            }.toString()
         }
     }
 }

@@ -2120,6 +2120,11 @@ if (toggleSidebarBtn && roomSidebar) {
 let cachedIceServers = null;
 let localWebRtcStream = null;
 let isWebRtcReceiverActive = false;
+let androidBridgeVideoEl = null;
+let androidBridgeHls = null;
+let androidBridgeAudioCtx = null;
+let androidBridgeSyncTimer = null;
+let androidBridgeUrlKey = "";
 const webRtcPeers = new Map(); // peerId -> RTCPeerConnection
 const browserGuestIds = new Set();
 
@@ -2181,6 +2186,29 @@ function closeWebRtcPeer(peerId) {
   updateWebRtcShareButtonUI();
 }
 
+function cleanupAndroidWebRtcBridge() {
+  if (androidBridgeSyncTimer) {
+    clearInterval(androidBridgeSyncTimer);
+    androidBridgeSyncTimer = null;
+  }
+  if (androidBridgeHls) {
+    try { androidBridgeHls.destroy(); } catch (_) {}
+    androidBridgeHls = null;
+  }
+  if (androidBridgeAudioCtx) {
+    try { androidBridgeAudioCtx.close(); } catch (_) {}
+    androidBridgeAudioCtx = null;
+  }
+  if (androidBridgeVideoEl) {
+    try {
+      androidBridgeVideoEl.pause();
+      androidBridgeVideoEl.removeAttribute("src");
+      androidBridgeVideoEl.load();
+    } catch (_) {}
+  }
+  androidBridgeUrlKey = "";
+}
+
 function stopAllWebRtc() {
   for (const pid of Array.from(webRtcPeers.keys())) {
     closeWebRtcPeer(pid);
@@ -2191,6 +2219,7 @@ function stopAllWebRtc() {
     } catch (_) {}
     localWebRtcStream = null;
   }
+  cleanupAndroidWebRtcBridge();
   if (hasNativeAndroidPlayer && typeof window.AndroidNativePlayer.stopWebRtcBroadcast === "function") {
     try { window.AndroidNativePlayer.stopWebRtcBroadcast(); } catch (_) {}
   }
@@ -2220,6 +2249,9 @@ function tuneWebRtcTransceiversAndSenders(pc) {
     }
   } catch (_) {}
 
+  const targetVideoBps = hasNativeAndroidPlayer ? 900000 : 1500000; // 900 kbps mobile/MVNO saver, 1.5 Mbps desktop
+  const targetAudioBps = hasNativeAndroidPlayer ? 64000 : 96000;
+
   pc.getSenders().forEach((sender) => {
     if (!sender.track) return;
     try {
@@ -2227,17 +2259,140 @@ function tuneWebRtcTransceiversAndSenders(pc) {
       if (!params.encodings || !params.encodings.length) params.encodings = [{}];
       if (sender.track.kind === "video") {
         params.degradationPreference = "maintain-framerate";
-        params.encodings[0].maxBitrate = 1800000; // 1.8 Mbps cinema profile
+        params.encodings[0].maxBitrate = targetVideoBps;
         params.encodings[0].maxFramerate = 24;
       } else if (sender.track.kind === "audio") {
-        params.encodings[0].maxBitrate = 96000; // Opus 96 kbps
+        params.encodings[0].maxBitrate = targetAudioBps;
       }
       sender.setParameters(params).catch(() => {});
     } catch (_) {}
   });
 }
 
+async function ensureAndroidLoopbackWebRtcStream() {
+  if (!hasNativeAndroidPlayer || typeof window.AndroidNativePlayer.getLocalProxyStreamInfo !== "function") {
+    return null;
+  }
+  let info = null;
+  try {
+    info = JSON.parse(window.AndroidNativePlayer.getLocalProxyStreamInfo() || "{}");
+  } catch (_) {
+    return null;
+  }
+  const proxiedVideoUrl = info && info.video_url ? String(info.video_url) : "";
+  if (!proxiedVideoUrl) return null;
+
+  if (
+    androidBridgeUrlKey === proxiedVideoUrl &&
+    localWebRtcStream &&
+    localWebRtcStream.getTracks().some((t) => t.readyState === "live")
+  ) {
+    return localWebRtcStream;
+  }
+
+  cleanupAndroidWebRtcBridge();
+  androidBridgeUrlKey = proxiedVideoUrl;
+
+  if (!androidBridgeVideoEl) {
+    androidBridgeVideoEl = document.createElement("video");
+    androidBridgeVideoEl.id = "android-webrtc-source";
+    androidBridgeVideoEl.playsInline = true;
+    androidBridgeVideoEl.crossOrigin = "anonymous";
+    androidBridgeVideoEl.muted = false;
+    androidBridgeVideoEl.preload = "auto";
+    androidBridgeVideoEl.style.cssText = "position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;left:-9999px;top:0;";
+    document.body.appendChild(androidBridgeVideoEl);
+  }
+
+  const isHls = Boolean(info.is_hls) || /\.m3u8/i.test(proxiedVideoUrl);
+  if (isHls && window.Hls && window.Hls.isSupported()) {
+    androidBridgeHls = new window.Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      maxBufferLength: 18,
+    });
+    androidBridgeHls.loadSource(proxiedVideoUrl);
+    androidBridgeHls.attachMedia(androidBridgeVideoEl);
+  } else {
+    androidBridgeVideoEl.src = proxiedVideoUrl;
+  }
+
+  // Wait for first decoded frame before calling captureStream()
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    androidBridgeVideoEl.addEventListener("canplay", finish, { once: true });
+    androidBridgeVideoEl.addEventListener("loadeddata", finish, { once: true });
+    setTimeout(finish, 6000);
+    const nativeSt = window.__nativePlayerState || {};
+    if (nativeSt.position > 0.5) {
+      try { androidBridgeVideoEl.currentTime = nativeSt.position; } catch (_) {}
+    }
+    androidBridgeVideoEl.play().catch(() => {});
+  });
+
+  const capFn = androidBridgeVideoEl.captureStream || androidBridgeVideoEl.mozCaptureStream;
+  if (typeof capFn !== "function") return null;
+
+  const captured = capFn.call(androidBridgeVideoEl, 24);
+  const videoTracks = captured.getVideoTracks();
+  let audioTracks = captured.getAudioTracks();
+
+  // Route audio through AudioContext so speakers on Admin phone stay silent (no echo/double audio)
+  // while WebRTC sends clean full-volume Opus audio to the iPhone Guest.
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      androidBridgeAudioCtx = new AudioCtx();
+      if (androidBridgeAudioCtx.state === "suspended") {
+        androidBridgeAudioCtx.resume().catch(() => {});
+      }
+      const sourceNode = androidBridgeAudioCtx.createMediaElementSource(androidBridgeVideoEl);
+      const destNode = androidBridgeAudioCtx.createMediaStreamDestination();
+      const silentGain = androidBridgeAudioCtx.createGain();
+      silentGain.gain.value = 0;
+      sourceNode.connect(destNode);
+      sourceNode.connect(silentGain);
+      silentGain.connect(androidBridgeAudioCtx.destination);
+      if (destNode.stream.getAudioTracks().length > 0) {
+        audioTracks = destNode.stream.getAudioTracks();
+      }
+    }
+  } catch (_) {
+    // Fallback to captured audio track directly
+  }
+
+  const tracks = [...videoTracks, ...audioTracks];
+  if (!tracks.length) return null;
+  localWebRtcStream = new MediaStream(tracks);
+
+  // Keep the hidden WebRTC bridge video aligned with ExoPlayer state on Admin's phone
+  androidBridgeSyncTimer = setInterval(() => {
+    if (!androidBridgeVideoEl || !window.__nativePlayerState) return;
+    const st = window.__nativePlayerState;
+    if (!st.active) return;
+    if (st.is_playing && androidBridgeVideoEl.paused) {
+      androidBridgeVideoEl.play().catch(() => {});
+    } else if (!st.is_playing && !androidBridgeVideoEl.paused) {
+      androidBridgeVideoEl.pause();
+    }
+    const target = Number(st.position || 0);
+    if (androidBridgeVideoEl.readyState >= 1 && Math.abs((androidBridgeVideoEl.currentTime || 0) - target) > 1.5) {
+      try { androidBridgeVideoEl.currentTime = target; } catch (_) {}
+    }
+  }, 1500);
+
+  return localWebRtcStream;
+}
+
 async function ensureLocalWebRtcStream() {
+  if (hasNativeAndroidPlayer) {
+    return ensureAndroidLoopbackWebRtcStream();
+  }
   if (localWebRtcStream && localWebRtcStream.getTracks().some((t) => t.readyState === "live")) {
     return localWebRtcStream;
   }
@@ -2324,17 +2479,19 @@ async function startWebRtcOfferForPeer(peerId) {
 }
 
 async function handleIncomingWebRtcRequest(fromId, nickname) {
-  if (hasNativeAndroidPlayer) {
-    roomSyncLog.textContent = `${nickname} (Browser/iPhone) richiede WebRTC — per trasmettere WebRTC apri la Room come Admin da Windows .exe o Browser PC.`;
-    roomSyncLog.classList.remove("hidden");
-    updateStatusStripVisibility();
-    return;
-  }
   try {
     await startWebRtcOfferForPeer(fromId);
-    appendChat("", `WebRTC attivo per ${nickname} (H.264 24fps + Opus).`, true);
+    appendChat(
+      "",
+      hasNativeAndroidPlayer
+        ? `WebRTC automatico attivo per ${nickname} (900 kbps H.264 24fps + Opus).`
+        : `WebRTC attivo per ${nickname} (H.264 24fps + Opus).`,
+      true
+    );
   } catch (err) {
-    roomSyncLog.textContent = `Premi "Trasmetti WebRTC" per condividere con ${nickname} (${err?.message || "richiesta autorizzazione"}).`;
+    roomSyncLog.textContent = hasNativeAndroidPlayer
+      ? `Impossibile avviare il ponte WebRTC locale per ${nickname} (${err?.message || "stream non pronto"}).`
+      : `Premi "Trasmetti WebRTC" per condividere con ${nickname} (${err?.message || "richiesta autorizzazione"}).`;
     roomSyncLog.classList.remove("hidden");
     updateStatusStripVisibility();
   }
