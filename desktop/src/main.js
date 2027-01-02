@@ -200,16 +200,26 @@ function computeTopOffset() {
 function layoutViews() {
   if (!mainWindow || !roomView || !browserView) return;
   const [winW, winH] = mainWindow.getContentSize();
-  const hiddenBounds = { x: 0, y: TOPBAR_HEIGHT, width: 0, height: 0 };
+  const canSetVisible =
+    typeof roomView.setVisible === "function" && typeof browserView.setVisible === "function";
+  const hiddenBounds = { x: 0, y: TOPBAR_HEIGHT, width: 1, height: 1 };
 
   if (isHtmlFullscreen) {
     const fullBounds = { x: 0, y: 0, width: winW, height: winH };
     if (activeTab === "room") {
+      if (canSetVisible) {
+        browserView.setVisible(false);
+        roomView.setVisible(true);
+      }
       roomView.setBounds(fullBounds);
-      browserView.setBounds(hiddenBounds);
+      if (!canSetVisible) browserView.setBounds(hiddenBounds);
     } else {
+      if (canSetVisible) {
+        roomView.setVisible(false);
+        browserView.setVisible(true);
+      }
       browserView.setBounds(fullBounds);
-      roomView.setBounds(hiddenBounds);
+      if (!canSetVisible) roomView.setBounds(hiddenBounds);
     }
     return;
   }
@@ -221,11 +231,19 @@ function layoutViews() {
   const activeBounds = { x: 0, y: topOffset, width: contentW, height: contentH };
 
   if (activeTab === "room") {
+    if (canSetVisible) {
+      browserView.setVisible(false);
+      roomView.setVisible(true);
+    }
     roomView.setBounds(activeBounds);
-    browserView.setBounds(hiddenBounds);
+    if (!canSetVisible) browserView.setBounds(hiddenBounds);
   } else {
+    if (canSetVisible) {
+      roomView.setVisible(false);
+      browserView.setVisible(true);
+    }
     browserView.setBounds(activeBounds);
-    roomView.setBounds(hiddenBounds);
+    if (!canSetVisible) roomView.setBounds(hiddenBounds);
   }
 }
 
@@ -275,70 +293,148 @@ function installWebRequestMultiplexer(targetSession) {
   const beforeSendHandlers = [];
   const headersRecvHandlers = [];
 
+  // Register each underlying Electron webRequest listener EXACTLY ONCE.
+  // Calling origBeforeReq/origBeforeSend/origHeadersRecv repeatedly replaces/duplicates
+  // listeners and can stall requests (leaving blank white pages).
+  let beforeReqAttached = false;
+  let beforeSendAttached = false;
+  let headersRecvAttached = false;
+
+  const makeSafeCb = (cb) => {
+    let done = false;
+    return (result) => {
+      if (done) return;
+      done = true;
+      cb(result || {});
+    };
+  };
+
   wr.onBeforeRequest = (filterOrListener, maybeListener) => {
     const fn = typeof filterOrListener === "function" ? filterOrListener : maybeListener;
-    if (typeof fn === "function") beforeReqHandlers.push(fn);
-    origBeforeReq({ urls: ["<all_urls>"] }, (details, cb) => {
-      let idx = 0;
-      const next = (res) => {
-        if (res && (res.cancel || res.redirectURL)) return cb(res);
-        if (idx >= beforeReqHandlers.length) return cb({});
-        const h = beforeReqHandlers[idx++];
-        try {
-          h(details, next);
-        } catch {
-          next({});
-        }
-      };
-      next({});
-    });
+    if (typeof fn === "function" && !beforeReqHandlers.includes(fn)) {
+      beforeReqHandlers.push(fn);
+    }
+    if (!beforeReqAttached) {
+      beforeReqAttached = true;
+      origBeforeReq({ urls: ["<all_urls>"] }, (details, rawCb) => {
+        const cb = makeSafeCb(rawCb);
+        let idx = 0;
+        const next = (res) => {
+          if (res && (res.cancel || res.redirectURL)) return cb(res);
+          if (idx >= beforeReqHandlers.length) return cb({});
+          const h = beforeReqHandlers[idx++];
+          try {
+            h(details, next);
+          } catch {
+            next({});
+          }
+        };
+        next({});
+      });
+    }
   };
 
   wr.onBeforeSendHeaders = (filterOrListener, maybeListener) => {
     const fn = typeof filterOrListener === "function" ? filterOrListener : maybeListener;
-    if (typeof fn === "function") beforeSendHandlers.push(fn);
-    origBeforeSend({ urls: ["<all_urls>"] }, (details, cb) => {
-      let currentHeaders = details.requestHeaders;
-      let idx = 0;
-      const next = (res) => {
-        if (res && res.cancel) return cb(res);
-        if (res && res.requestHeaders) currentHeaders = res.requestHeaders;
-        if (idx >= beforeSendHandlers.length) {
-          return cb(currentHeaders !== details.requestHeaders ? { requestHeaders: currentHeaders } : {});
-        }
-        const h = beforeSendHandlers[idx++];
-        try {
-          h({ ...details, requestHeaders: currentHeaders }, next);
-        } catch {
-          next({});
-        }
-      };
-      next({});
-    });
+    if (typeof fn === "function" && !beforeSendHandlers.includes(fn)) {
+      beforeSendHandlers.push(fn);
+    }
+    if (!beforeSendAttached) {
+      beforeSendAttached = true;
+      origBeforeSend({ urls: ["<all_urls>"] }, (details, rawCb) => {
+        const cb = makeSafeCb(rawCb);
+        let currentHeaders = details.requestHeaders;
+        let idx = 0;
+        const next = (res) => {
+          if (res && res.cancel) return cb(res);
+          if (res && res.requestHeaders) currentHeaders = res.requestHeaders;
+          if (idx >= beforeSendHandlers.length) {
+            return cb(currentHeaders !== details.requestHeaders ? { requestHeaders: currentHeaders } : {});
+          }
+          const h = beforeSendHandlers[idx++];
+          try {
+            h({ ...details, requestHeaders: currentHeaders }, next);
+          } catch {
+            next({});
+          }
+        };
+        next({});
+      });
+    }
   };
 
   wr.onHeadersReceived = (filterOrListener, maybeListener) => {
     const fn = typeof filterOrListener === "function" ? filterOrListener : maybeListener;
-    if (typeof fn === "function") headersRecvHandlers.push(fn);
-    origHeadersRecv({ urls: ["<all_urls>"] }, (details, cb) => {
-      let currentRespHeaders = details.responseHeaders;
-      let idx = 0;
-      const next = (res) => {
-        if (res && res.cancel) return cb(res);
-        if (res && res.responseHeaders) currentRespHeaders = res.responseHeaders;
-        if (idx >= headersRecvHandlers.length) {
-          return cb(currentRespHeaders !== details.responseHeaders ? { responseHeaders: currentRespHeaders } : {});
-        }
-        const h = headersRecvHandlers[idx++];
-        try {
-          h({ ...details, responseHeaders: currentRespHeaders }, next);
-        } catch {
-          next({});
-        }
-      };
-      next({});
-    });
+    if (typeof fn === "function" && !headersRecvHandlers.includes(fn)) {
+      headersRecvHandlers.push(fn);
+    }
+    if (!headersRecvAttached) {
+      headersRecvAttached = true;
+      origHeadersRecv({ urls: ["<all_urls>"] }, (details, rawCb) => {
+        const cb = makeSafeCb(rawCb);
+        let currentRespHeaders = details.responseHeaders;
+        let idx = 0;
+        const next = (res) => {
+          if (res && res.cancel) return cb(res);
+          if (res && res.responseHeaders) currentRespHeaders = res.responseHeaders;
+          if (idx >= headersRecvHandlers.length) {
+            return cb(currentRespHeaders !== details.responseHeaders ? { responseHeaders: currentRespHeaders } : {});
+          }
+          const h = headersRecvHandlers[idx++];
+          try {
+            h({ ...details, responseHeaders: currentRespHeaders }, next);
+          } catch {
+            next({});
+          }
+        };
+        next({});
+      });
+    }
   };
+}
+
+function attachRecoveryHandlers(view, label, fallbackUrl) {
+  if (!view || !view.webContents) return;
+  const wc = view.webContents;
+
+  const renderDarkErrorPage = (failedUrl, reason) => {
+    if (wc.isDestroyed()) return;
+    const safeUrl = String(failedUrl || fallbackUrl || "").replace(/["'<>]/g, "");
+    const safeReason = String(reason || "Errore di caricamento").replace(/[<>]/g, "");
+    const html = `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><style>
+      body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0B0F17;color:#E6EDF7;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+      .box{max-width:520px;padding:28px;border-radius:14px;background:#131A26;border:1px solid #263248;text-align:center}
+      h2{margin:0 0 10px;font-size:19px}p{margin:0 0 16px;color:#93A4BD;font-size:13px;word-break:break-all}
+      button{padding:10px 20px;border:none;border-radius:8px;background:#6366F1;color:#fff;font-weight:700;cursor:pointer}
+    </style></head><body><div class="box">
+      <h2>Impossibile caricare ${label}</h2>
+      <p>${safeReason}</p>
+      <p>${safeUrl}</p>
+      <button onclick="location.href='${safeUrl || fallbackUrl}'">Riprova</button>
+    </div></body></html>`;
+    wc.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+  };
+
+  wc.on("did-fail-load", (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    // Ignore ERR_ABORTED (-3) caused by normal redirects or user navigating away
+    if (!isMainFrame || errorCode === -3) return;
+    if (validatedURL && validatedURL.startsWith("data:")) return;
+    renderDarkErrorPage(validatedURL, `${errorDescription || "Connessione interrotta"} (${errorCode})`);
+  });
+
+  wc.on("render-process-gone", (_e, details) => {
+    if (wc.isDestroyed()) return;
+    const reason = (details && details.reason) || "crash";
+    const lastUrl = wc.getURL() || fallbackUrl;
+    setTimeout(() => {
+      if (wc.isDestroyed()) return;
+      if (lastUrl && /^https?:\/\//i.test(lastUrl)) {
+        wc.loadURL(lastUrl).catch(() => renderDarkErrorPage(lastUrl, `Processo renderer terminato (${reason})`));
+      } else {
+        renderDarkErrorPage(fallbackUrl, `Processo renderer terminato (${reason})`);
+      }
+    }, 350);
+  });
 }
 
 async function createMainWindow() {
@@ -413,6 +509,9 @@ async function createMainWindow() {
       nodeIntegration: false,
     },
   });
+  if (typeof roomView.setBackgroundColor === "function") {
+    roomView.setBackgroundColor("#0B0F17");
+  }
 
   browserView = new WebContentsView({
     webPreferences: {
@@ -424,6 +523,12 @@ async function createMainWindow() {
       backgroundThrottling: false,
     },
   });
+  if (typeof browserView.setBackgroundColor === "function") {
+    browserView.setBackgroundColor("#0B0F17");
+  }
+
+  attachRecoveryHandlers(roomView, "la Room", DEFAULT_SERVER_URL);
+  attachRecoveryHandlers(browserView, "la pagina", DEFAULT_BROWSER_URL);
 
   streamSniffer.attachToWebContents(browserView.webContents);
 
