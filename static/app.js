@@ -618,16 +618,45 @@ async function loadUnifiedPlayback(playback, title = null, broadcast = false, op
 
 // ---------- Web HTML5 Dual-Track & Buffering Listeners ----------
 
+let bufferReportTimer = null;
+let lastReportedBuffering = false;
+
 function reportBufferStateToRoom(isBuffering) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  const st = getActivePlaybackState();
-  ws.send(
-    JSON.stringify({
-      type: "buffer_state",
-      buffering: Boolean(isBuffering),
-      position: st.position || 0,
-    })
-  );
+  const want = Boolean(isBuffering);
+  if (want) {
+    if (lastReportedBuffering || bufferReportTimer) return;
+    // Debounce transient micro-stalls (seek / ABR switch) so they never freeze other viewers
+    bufferReportTimer = setTimeout(() => {
+      bufferReportTimer = null;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const st = getActivePlaybackState();
+      if (!st.buffering && !videoBuffering && !(dualSyncActive && audioBuffering)) return;
+      lastReportedBuffering = true;
+      ws.send(
+        JSON.stringify({
+          type: "buffer_state",
+          buffering: true,
+          position: Number((st.position || 0).toFixed(3)),
+        })
+      );
+    }, 900);
+  } else {
+    if (bufferReportTimer) {
+      clearTimeout(bufferReportTimer);
+      bufferReportTimer = null;
+    }
+    if (!lastReportedBuffering) return;
+    lastReportedBuffering = false;
+    const st = getActivePlaybackState();
+    ws.send(
+      JSON.stringify({
+        type: "buffer_state",
+        buffering: false,
+        position: Number((st.position || 0).toFixed(3)),
+      })
+    );
+  }
 }
 
 function updateStatusStripVisibility() {
@@ -986,7 +1015,7 @@ window.onNativePlayerEvent = (payload) => {
 
 // ---------- Room Synchronization (Host Mode, RTT Clock Sync & Buffering Barrier) ----------
 
-function withSuppressedRoomSync(fn, holdMs = 220) {
+function withSuppressedRoomSync(fn, holdMs = 120) {
   suppressRoomSync = true;
   if (suppressTimer) clearTimeout(suppressTimer);
   try {
@@ -1006,13 +1035,18 @@ function canLocalControlRoom() {
 
 function emitRoomSync(action) {
   if (suppressRoomSync || !ws || ws.readyState !== WebSocket.OPEN) return;
+  if (action === "play" || action === "seek") {
+    pausedByBarrier = false;
+    bufferBarrierBanner.classList.add("hidden");
+    updateStatusStripVisibility();
+  }
   const st = getActivePlaybackState();
   ws.send(
     JSON.stringify({
       type: "sync",
       action,
       is_playing: st.isPlaying,
-      position: st.position || 0,
+      position: Number((st.position || 0).toFixed(3)),
       playback_rate: st.playbackRate || 1.0,
     })
   );
@@ -1032,6 +1066,7 @@ function applyRemoteSync(isPlaying, rawPosition, playbackRate, options = {}) {
     position: Number(rawPosition || 0),
     playback_rate: Number(playbackRate || 1.0),
     server_ts: serverTs || Date.now() / 1000,
+    sync_seq: typeof syncSeq === "number" ? syncSeq : lastAppliedSyncSeq,
   };
 
   pausedByBarrier = false;
@@ -1039,18 +1074,16 @@ function applyRemoteSync(isPlaying, rawPosition, playbackRate, options = {}) {
 
   const baseRate = playbackRate && playbackRate > 0 ? playbackRate : 1.0;
   canonicalPlaybackRate = baseRate;
-  const rawTargetPos = projectPosition(rawPosition, isPlaying, baseRate, serverTs);
-  // Align to whole seconds on periodic heartbeats so sub-second jitter never triggers constant re-seeks
-  const targetPos = isHeartbeat ? Math.round(rawTargetPos) : rawTargetPos;
+  const targetPos = projectPosition(rawPosition, isPlaying, baseRate, serverTs);
   const st = getActivePlaybackState();
   const drift = targetPos - st.position;
   const absDrift = Math.abs(drift);
 
-  // Smooth micro-rate drift correction for 0.6s-1.5s drift; hard seek only when drift exceeds 1.5s (1.0s on explicit sync)
+  // Tight sync thresholds: 0.5s on explicit play/pause/seek, 1.2s on heartbeat with gentle micro-rate correction
   let effectiveRate = baseRate;
-  const seekThreshold = isHeartbeat ? 1.5 : 1.0;
-  if (isPlaying && isHeartbeat && absDrift > 0.6 && absDrift <= seekThreshold) {
-    const nudge = Math.max(-0.03, Math.min(0.03, drift * 0.06));
+  const seekThreshold = isHeartbeat ? 1.2 : 0.5;
+  if (isPlaying && isHeartbeat && absDrift > 0.35 && absDrift <= seekThreshold) {
+    const nudge = Math.max(-0.04, Math.min(0.04, drift * 0.08));
     effectiveRate = Math.max(0.25, Math.min(4.0, baseRate + nudge));
   }
 
@@ -1063,32 +1096,46 @@ function applyRemoteSync(isPlaying, rawPosition, playbackRate, options = {}) {
       Number(seekThreshold)
     );
   } else {
-    withSuppressedRoomSync(() => {
-      if (Math.abs(videoEl.playbackRate - effectiveRate) > 0.008) {
-        videoEl.playbackRate = effectiveRate;
-        if (dualSyncActive) audioEl.playbackRate = effectiveRate;
-      }
-      if (absDrift > seekThreshold) {
-        videoEl.currentTime = targetPos;
-        if (dualSyncActive) audioEl.currentTime = targetPos;
-      }
-      if (isPlaying && videoEl.paused) {
-        videoEl.play().then(() => {
-          if (autoplayOverlay) autoplayOverlay.classList.add("hidden");
-        }).catch((err) => {
-          if (err && err.name === "NotAllowedError") {
-            if (autoplayOverlay) autoplayOverlay.classList.remove("hidden");
-            roomSyncLog.textContent = "Browser blocked autoplay — tap the button on video to sync!";
-            roomSyncLog.classList.remove("hidden");
-            updateStatusStripVisibility();
-          }
-        });
-        if (dualSyncActive) audioEl.play().catch(() => {});
-      } else if (!isPlaying && !videoEl.paused) {
-        videoEl.pause();
-        if (dualSyncActive) audioEl.pause();
-      }
-    });
+    if (videoEl.readyState < 1) {
+      pendingInitialSync = {
+        ...lastKnownRoomSync,
+        logText: logText || (pendingInitialSync ? pendingInitialSync.logText : ""),
+      };
+      return;
+    }
+    const needRateChange = Math.abs(videoEl.playbackRate - effectiveRate) > 0.008;
+    const needSeek = absDrift > seekThreshold;
+    const needPlay = Boolean(isPlaying) && videoEl.paused;
+    const needPause = !isPlaying && !videoEl.paused;
+
+    if (needRateChange || needSeek || needPlay || needPause) {
+      withSuppressedRoomSync(() => {
+        if (needRateChange) {
+          videoEl.playbackRate = effectiveRate;
+          if (dualSyncActive) audioEl.playbackRate = effectiveRate;
+        }
+        if (needSeek) {
+          videoEl.currentTime = targetPos;
+          if (dualSyncActive && audioEl.readyState >= 1) audioEl.currentTime = targetPos;
+        }
+        if (needPlay) {
+          videoEl.play().then(() => {
+            if (autoplayOverlay) autoplayOverlay.classList.add("hidden");
+          }).catch((err) => {
+            if (err && err.name === "NotAllowedError") {
+              if (autoplayOverlay) autoplayOverlay.classList.remove("hidden");
+              roomSyncLog.textContent = "Browser blocked autoplay — tap the button on video to sync!";
+              roomSyncLog.classList.remove("hidden");
+              updateStatusStripVisibility();
+            }
+          });
+          if (dualSyncActive) audioEl.play().catch(() => {});
+        } else if (needPause) {
+          videoEl.pause();
+          if (dualSyncActive) audioEl.pause();
+        }
+      });
+    }
   }
 
   if (logText) {
@@ -1232,16 +1279,16 @@ function startRoomTimers() {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     if (!myClientId || myClientId !== roomHostId || pausedByBarrier) return;
     const st = getActivePlaybackState();
-    if (!st.isPlaying || st.buffering) return;
+    if (st.buffering) return;
     ws.send(
       JSON.stringify({
         type: "heartbeat",
-        is_playing: true,
-        position: Math.round(st.position || 0),
+        is_playing: Boolean(st.isPlaying),
+        position: Number((st.position || 0).toFixed(3)),
         playback_rate: st.playbackRate || 1.0,
       })
     );
-  }, 5000);
+  }, 3000);
 }
 
 function setRoomUI(roomId) {
@@ -1482,6 +1529,20 @@ function connectToRoom(roomId) {
         const roleTag = msg.by_role === "admin" ? " (Admin)" : msg.by_role === "guest" ? " (Guest)" : "";
         appendChat("", `${msg.by}${roleTag} loaded "${msg.media.title}"`, true);
       }
+      return;
+    }
+
+    if (msg.type === "sync_ack") {
+      if (typeof msg.sync_seq === "number") {
+        lastAppliedSyncSeq = Math.max(lastAppliedSyncSeq, msg.sync_seq);
+      }
+      lastKnownRoomSync = {
+        is_playing: Boolean(msg.is_playing),
+        position: Number(msg.position || 0),
+        playback_rate: Number(msg.playback_rate || 1.0),
+        server_ts: msg.server_ts || Date.now() / 1000,
+        sync_seq: msg.sync_seq,
+      };
       return;
     }
 

@@ -67,6 +67,21 @@ class NativeRoomPlayerController(
 
     val jsBridge = JsBridge()
 
+    private val clearSuppressRunnable = Runnable { suppressOutboundEvents = false }
+    private val bufferingStartRunnable = Runnable {
+        if (hasActiveMedia && hasReachedReadyOnce && exoPlayer.playWhenReady && !pausedByRoomBarrier &&
+            exoPlayer.playbackState == Player.STATE_BUFFERING
+        ) {
+            emitEventToWeb("buffering_start")
+        }
+    }
+
+    private fun emitUserPlayPause(playWhenReady: Boolean) {
+        pausedByRoomBarrier = false
+        mainHandler.removeCallbacks(bufferingStartRunnable)
+        emitEventToWeb(if (playWhenReady) "play" else "pause")
+    }
+
     private val stateTicker = object : Runnable {
         override fun run() {
             if (hasActiveMedia) {
@@ -140,26 +155,29 @@ class NativeRoomPlayerController(
         setupDoubleTapSeek()
 
         exoPlayer.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                pushSnapshotToWeb()
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && !suppressOutboundEvents) {
+                    emitUserPlayPause(playWhenReady)
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 pushSnapshotToWeb()
-                if (suppressOutboundEvents || pausedByRoomBarrier) return
-                // Distinguish genuine play/pause transitions while READY
-                if (exoPlayer.playbackState == Player.STATE_READY) {
-                    emitEventToWeb(if (isPlaying) "play" else "pause")
-                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 pushSnapshotToWeb()
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
-                        // Only trigger room-wide buffering barrier AFTER initial load reached READY,
-                        // so joining guests loading their first frame never pause the Admin!
+                        // Debounce transient buffering (900ms) so seeks/ABR switches never pause the whole room
                         if (hasActiveMedia && hasReachedReadyOnce && exoPlayer.playWhenReady && !pausedByRoomBarrier) {
-                            emitEventToWeb("buffering_start")
+                            mainHandler.removeCallbacks(bufferingStartRunnable)
+                            mainHandler.postDelayed(bufferingStartRunnable, 900L)
                         }
                     }
                     Player.STATE_READY -> {
+                        mainHandler.removeCallbacks(bufferingStartRunnable)
                         val firstReady = !hasReachedReadyOnce
                         hasReachedReadyOnce = true
                         emitEventToWeb("buffering_end")
@@ -168,6 +186,7 @@ class NativeRoomPlayerController(
                         }
                     }
                     Player.STATE_IDLE, Player.STATE_ENDED -> {
+                        mainHandler.removeCallbacks(bufferingStartRunnable)
                         emitEventToWeb("buffering_end")
                     }
                 }
@@ -295,28 +314,34 @@ class NativeRoomPlayerController(
         seekThresholdSec: Double
     ) {
         if (!hasActiveMedia) return
+        val targetRate = effectiveRate.coerceIn(0.25, 4.0).toFloat()
+        val currentSec = exoPlayer.currentPosition.coerceAtLeast(0L) / 1000.0
+        val needRate = abs(exoPlayer.playbackParameters.speed - targetRate) > 0.008f
+        val needSeek = positionSec >= 0.0 && abs(currentSec - positionSec) > seekThresholdSec
+        val needPrepare = exoPlayer.playbackState == Player.STATE_IDLE
+        val needPlayToggle = exoPlayer.playWhenReady != isPlaying
+        val needCanonicalRestore = abs(canonicalRate - effectiveRate) < 0.001 &&
+            abs(exoPlayer.playbackParameters.speed - canonicalRate.toFloat()) > 0.01f
+
+        if (!needRate && !needSeek && !needPrepare && !needPlayToggle && !needCanonicalRestore && !pausedByRoomBarrier) {
+            return
+        }
+
         runWithSuppressedEvents {
             pausedByRoomBarrier = false
-            val targetRate = effectiveRate.coerceIn(0.25, 4.0).toFloat()
-            if (abs(exoPlayer.playbackParameters.speed - targetRate) > 0.008f) {
+            if (needRate) {
                 exoPlayer.playbackParameters = PlaybackParameters(targetRate)
             }
-
-            val currentSec = exoPlayer.currentPosition.coerceAtLeast(0L) / 1000.0
-            if (positionSec >= 0.0 && abs(currentSec - positionSec) > seekThresholdSec) {
+            if (needSeek) {
                 exoPlayer.seekTo((positionSec * 1000.0).toLong())
             }
-
-            if (exoPlayer.playbackState == Player.STATE_IDLE) {
+            if (needPrepare) {
                 exoPlayer.prepare()
             }
-            if (exoPlayer.playWhenReady != isPlaying) {
+            if (needPlayToggle) {
                 exoPlayer.playWhenReady = isPlaying
             }
-            // Restore canonical rate marker for snapshot reporting if micro-nudging
-            if (abs(canonicalRate - effectiveRate) < 0.001 &&
-                abs(exoPlayer.playbackParameters.speed - canonicalRate.toFloat()) > 0.01f
-            ) {
+            if (needCanonicalRestore) {
                 exoPlayer.playbackParameters = PlaybackParameters(canonicalRate.toFloat())
             }
         }
@@ -377,10 +402,11 @@ class NativeRoomPlayerController(
 
     private inline fun runWithSuppressedEvents(block: () -> Unit) {
         suppressOutboundEvents = true
+        mainHandler.removeCallbacks(clearSuppressRunnable)
         try {
             block()
         } finally {
-            mainHandler.postDelayed({ suppressOutboundEvents = false }, 800L)
+            mainHandler.postDelayed(clearSuppressRunnable, 220L)
         }
     }
 
@@ -417,6 +443,8 @@ class NativeRoomPlayerController(
 
     fun release() {
         mainHandler.removeCallbacks(stateTicker)
+        mainHandler.removeCallbacks(clearSuppressRunnable)
+        mainHandler.removeCallbacks(bufferingStartRunnable)
         exoPlayer.release()
     }
 

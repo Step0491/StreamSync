@@ -86,13 +86,17 @@ def test_websocket_room_sync_media_and_chat():
         assert m2["media"]["stream_hint"]["audio"]["language"] == "it"
         assert m2["media"]["stream_hint"]["click_trail"][0]["selector"] == "#play-btn"
 
-        # Alice presses play at 42.5s -> Bob receives sync event
+        # Alice presses play at 42.5s -> Bob receives sync event, Alice receives sync_ack
         ws1.send_json({"type": "sync", "action": "play", "is_playing": True, "position": 42.5, "playback_rate": 1.0})
         sync_evt = ws2.receive_json()
+        sync_ack = ws1.receive_json()
         assert sync_evt["type"] == "sync"
         assert sync_evt["is_playing"] is True
         assert sync_evt["position"] == 42.5
         assert sync_evt["by"] == "Alice"
+        assert sync_ack["type"] == "sync_ack"
+        assert sync_ack["sync_seq"] == sync_evt["sync_seq"]
+        assert sync_ack["is_playing"] is True
 
         # Bob sends a chat message -> both receive it with guest role
         ws2.send_json({"type": "chat", "text": "Ciao Alice!"})
@@ -118,9 +122,12 @@ def test_host_only_permissions_and_control_mode_toggle():
         # By default ("everyone"), GuestBob can control playback
         ws_guest.send_json({"type": "sync", "action": "seek", "is_playing": True, "position": 88.0})
         sync_to_host = ws_host.receive_json()
+        guest_ack = ws_guest.receive_json()
         assert sync_to_host["type"] == "sync"
         assert sync_to_host["position"] == 88.0
         assert sync_to_host["by"] == "GuestBob"
+        assert guest_ack["type"] == "sync_ack"
+        assert guest_ack["sync_seq"] == sync_to_host["sync_seq"]
 
         # HostAlice revokes guest controls -> switches to "host_only"
         ws_host.send_json({"type": "set_control_mode", "control_mode": "host_only"})

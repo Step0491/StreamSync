@@ -13,7 +13,7 @@ from fastapi import WebSocket
 ROOM_ALPHABET = string.digits
 MAX_CHAT_HISTORY = 50
 MAX_CHAT_LEN = 500
-BUFFER_BARRIER_TIMEOUT_SEC = 15.0
+BUFFER_BARRIER_TIMEOUT_SEC = 6.0
 
 
 def _generate_room_code(length: int = 4) -> str:
@@ -530,40 +530,54 @@ class RoomManager:
                 rate = room.playback_rate
 
             room.desired_playing = is_playing
-            if not is_playing:
-                room.buffering_members.clear()
-                room.is_playing = False
-            else:
-                room.is_playing = len(room.buffering_members) == 0
+            # Explicit play/pause/seek always overrides stale buffering locks
+            # so a single click immediately unblocks & synchronizes everyone.
+            room.buffering_members.clear()
+            room.is_playing = is_playing
 
             room.position = position
             room.playback_rate = rate
             room.updated_at = now
             room.sync_seq += 1
 
-            await self.broadcast(
-                room,
+            payload = {
+                "type": "sync",
+                "action": str(data.get("action") or "update"),
+                "is_playing": room.is_playing,
+                "desired_playing": room.desired_playing,
+                "position": round(room.position, 3),
+                "playback_rate": room.playback_rate,
+                "sync_seq": room.sync_seq,
+                "by": sender.nickname,
+                "by_role": room.role_for(client_id),
+                "sender_id": client_id,
+                "server_ts": room.updated_at,
+            }
+            await self.broadcast(room, payload, exclude_id=client_id)
+            await self._send_safe(
+                sender.websocket,
                 {
-                    "type": "sync",
-                    "action": str(data.get("action") or "update"),
+                    "type": "sync_ack",
+                    "action": payload["action"],
                     "is_playing": room.is_playing,
-                    "desired_playing": room.desired_playing,
                     "position": round(room.position, 3),
                     "playback_rate": room.playback_rate,
                     "sync_seq": room.sync_seq,
-                    "by": sender.nickname,
-                    "by_role": room.role_for(client_id),
-                    "sender_id": client_id,
                     "server_ts": room.updated_at,
                 },
-                exclude_id=client_id,
             )
             return
 
         if msg_type == "heartbeat":
-            # Periodic quiet drift anchor sent by Host while playing
-            if client_id != room.host_id or not room.is_playing or room.buffering_members:
+            # Periodic quiet drift anchor sent by Host (both playing & paused)
+            if client_id != room.host_id:
                 return
+            if room.buffering_members:
+                room.prune_stale_buffering(now)
+                if room.buffering_members:
+                    return
+                await self._evaluate_buffer_barrier_release(room)
+            hb_playing = bool(data.get("is_playing", room.is_playing))
             try:
                 position = max(0.0, float(data.get("position", room.current_position(now))))
             except (TypeError, ValueError):
@@ -573,6 +587,12 @@ class RoomManager:
             except (TypeError, ValueError):
                 rate = room.playback_rate
 
+            # Never overwrite an active room state change with a stale heartbeat
+            if hb_playing != room.is_playing and (now - room.updated_at) < 1.5:
+                return
+
+            room.is_playing = hb_playing
+            room.desired_playing = hb_playing
             room.position = position
             room.playback_rate = rate
             room.updated_at = now
@@ -580,7 +600,7 @@ class RoomManager:
                 room,
                 {
                     "type": "heartbeat",
-                    "is_playing": True,
+                    "is_playing": room.is_playing,
                     "position": round(room.position, 3),
                     "playback_rate": room.playback_rate,
                     "sync_seq": room.sync_seq,
@@ -598,12 +618,16 @@ class RoomManager:
                 already = client_id in room.buffering_members
                 room.buffering_members[client_id] = now
                 if room.is_playing:
-                    # Freeze canonical room clock and pause all viewers until buffer clears
+                    # Freeze canonical room clock without dragging everyone far backwards
+                    canonical_pos = room.current_position(now)
                     try:
-                        reported_pos = float(data.get("position", room.current_position(now)))
-                        room.position = max(0.0, min(room.current_position(now), reported_pos + 0.5))
+                        reported_pos = float(data.get("position", canonical_pos))
+                        if abs(canonical_pos - reported_pos) <= 2.0:
+                            room.position = max(0.0, min(canonical_pos, reported_pos + 0.35))
+                        else:
+                            room.position = max(0.0, canonical_pos)
                     except (TypeError, ValueError):
-                        room.position = room.current_position(now)
+                        room.position = max(0.0, canonical_pos)
                     room.desired_playing = True
                     room.is_playing = False
                     room.updated_at = now
